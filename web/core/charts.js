@@ -187,7 +187,7 @@ function keyboard(root, count, show, hide) {
 
 // ---- sparkline ---------------------------------------------------------------
 
-/** One series on its own scale, gaps broken, no axes: the number it belongs to is printed beside it. */
+/** One series on its own scale, gaps joined by a dashed stretch, no axes: the number it belongs to is printed beside it. */
 export function sparkline(values, { color = "var(--accent)", width = 88, height = 24, cls = "cp-spark", wash = false, zero = false, every = 1 } = {}) {
   const root = s("svg", { class: cls, viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", "aria-hidden": "true" });
   const vals = (values || []).filter(isNum);
@@ -463,9 +463,10 @@ export function stackTotal(layers, n) {
 const faint = (k) => k === "joined" || k === "held";
 
 /** A layer's value at an hour in words, for the hover layer and the table. */
-function layerSaid(l, hours, i) {
+export function layerSaid(l, hours, i) {
   const k = l.kind[i];
   if (k === "read") return fmt.format(l.drawn[i]);
+  if (l.sr.partial?.has(hours[i])) return "some posts not read";
   if (k === null) return "not read yet";
   if (k === "held") return `${fmt.format(l.drawn[l.last])}, read ${hourLabel(hours[l.last])}`;
   return k === "joined" ? "no snapshot" : "between readings";
@@ -612,22 +613,37 @@ export function platformCard(parent, { id = "platforms", metrics, metric, notes 
   const { card, body, table } = chartCard(parent, { title: "", note: " ", controls: [pickMetric, pickMode], cls: `cp-platforms ${cls}`.trim() });
   const head = card.querySelector("h3");
   const note = card.querySelector(".cp-card-note");
-  const seg = (box, items, on, set) =>
+  // Says what the card now shows to a screen reader, after each choice.
+  const said = h("p", { class: "cp-sr", role: "status", "aria-live": "polite" });
+  card.append(said);
+  // The control a choice was made with, focused again once the card is redrawn.
+  let again = null;
+  const choose = (pick, change) => {
+    change();
+    again = pick;
+    draw();
+  };
+  const seg = (box, group, items, on, set) =>
     box.replaceChildren(
       ...items.map(([k, label]) => {
-        const b = h("button", { type: "button", "aria-pressed": String(k === on) }, label);
-        b.addEventListener("click", () => {
-          set(k);
-          draw();
-        });
+        const b = h("button", { type: "button", "aria-pressed": String(k === on), "data-pick": `${group}:${k}` }, label);
+        b.addEventListener("click", () => choose(`${group}:${k}`, () => set(k)));
         return b;
       }),
     );
   const draw = () => {
     hideTip();
+    paint();
+    if (again) card.querySelector(`[data-pick="${again}"]`)?.focus();
+    if (again) said.textContent = `Showing ${head.textContent}.`;
+    again = null;
+  };
+  const paint = () => {
     const mt = shown.find((x) => x.key === st.metric);
-    seg(pickMetric, shown.map((x) => [x.key, cap(x.label)]), st.metric, (k) => ((st.metric = k), (st.focus = null)));
-    seg(pickMode, [["stacked", "Stacked"], ["lines", "Lines"]], st.mode, (k) => ((st.mode = k), (st.focus = null)));
+    // A new count clears the platform shown alone, which may not report it; the
+    // style keeps it, for when every platform is shown again.
+    seg(pickMetric, "count", shown.map((x) => [x.key, cap(x.label)]), st.metric, (k) => ((st.metric = k), (st.focus = null)));
+    seg(pickMode, "style", [["stacked", "Stacked"], ["lines", "Lines"]], st.mode, (k) => (st.mode = k));
     body.replaceChildren();
     table.replaceChildren();
     if (!mt) {
@@ -643,11 +659,8 @@ export function platformCard(parent, { id = "platforms", metrics, metric, notes 
       mt.series.map((sr) => {
         const key = h("span", { class: st.mode === "stacked" && !focus ? "cp-key-rect" : "cp-key-line" });
         key.style.background = sr.color;
-        const b = h("button", { type: "button", class: "cp-legend-item", "aria-pressed": String(sr === focus) }, key, sr.label);
-        b.addEventListener("click", () => {
-          st.focus = sr === focus ? null : sr.key;
-          draw();
-        });
+        const b = h("button", { type: "button", class: "cp-legend-item", "aria-pressed": String(sr === focus), "data-pick": `platform:${sr.key}` }, key, sr.label);
+        b.addEventListener("click", () => choose(`platform:${sr.key}`, () => (st.focus = sr === focus ? null : sr.key)));
         return b;
       }),
     );
@@ -668,7 +681,7 @@ export function platformCard(parent, { id = "platforms", metrics, metric, notes 
       ]
         .filter(Boolean)
         .join(" ");
-      stacked(body, { hours: mt.hours, series, ariaLabel: `${cap(mt.label)}, all platforms, stacked by platform, hourly`, totalLabel: `${mt.label}, all platforms`, onPick: (sr) => ((st.focus = sr.key), draw()) });
+      stacked(body, { hours: mt.hours, series, ariaLabel: `${cap(mt.label)}, all platforms, stacked by platform, hourly`, totalLabel: `${mt.label}, all platforms`, onPick: (sr) => choose(`platform:${sr.key}`, () => (st.focus = sr.key)) });
       table.append(stackedTable(mt.hours, series, `${cap(mt.label)}, all platforms`));
     } else {
       head.textContent = `${cap(mt.label)} per platform`;

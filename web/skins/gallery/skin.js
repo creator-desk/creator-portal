@@ -482,7 +482,7 @@ export function mount(root, ctx) {
     const arrays = d.posts.map((p) => sparks.posts?.[`${p.platform}:${p.id}`]?.views || []);
     const values = sumSeries(arrays);
     if (!values.some(isNum)) return h("span", { class: "g-spark-slot" });
-    return h("span", { class: "g-spark-slot", title: "Views at each stored hour, last 7 days; gaps are hours with no snapshot" }, sparkline(values, { color: pcolor(d.posts[0].platform), width: 72, height: 20, every: paceOfAll(d.posts) }));
+    return h("span", { class: "g-spark-slot", title: "Views at each stored hour, last 7 days; dashed across hours with no snapshot" }, sparkline(values, { color: pcolor(d.posts[0].platform), width: 72, height: 20, every: paceOfAll(d.posts) }));
   }
 
   function postSpark(p) {
@@ -496,7 +496,7 @@ export function mount(root, ctx) {
     const values = sparks.posts?.[`${platform}:${id}`]?.views || [];
     slot.replaceChildren();
     if (values.some(isNum)) {
-      slot.title = "Views at each stored hour, last 7 days; gaps are hours with no snapshot";
+      slot.title = "Views at each stored hour, last 7 days; dashed across hours with no snapshot";
       slot.append(sparkline(values, { color: pcolor(platform), width: 72, height: 20, every: paceOf(platform) }));
     }
   }

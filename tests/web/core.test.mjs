@@ -296,3 +296,12 @@ test("reception's counts are followers then each post count, a series per platfo
   assert.ok(ms[1].series[0].partial.has("2026-12-10T01:00:00Z"));
   assert.deepEqual(ms[2].series, [], "no platform reports likes");
 });
+
+test("a stacked hour that read only some posts says so, and gives no number", () => {
+  const hours = ["2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z", "2026-12-10T02:00:00Z"];
+  const sr = { key: "divoom", label: "Divoom", values: [10, null, 30], partial: new Set([hours[1]]) };
+  const layer = { sr, ...c.stackValues(sr.values) };
+  assert.deepEqual(hours.map((_, i) => c.layerSaid(layer, hours, i)), [f.fmt.format(10), "some posts not read", f.fmt.format(30)]);
+  const total = c.stackTotal([c.stackValues(sr.values)], 3)[1];
+  assert.equal(total.estimated, true, "the total there is not a reading");
+});

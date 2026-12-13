@@ -119,7 +119,7 @@ function sparkSum(doc, posts, metric = "views") {
 }
 
 function sparkSlot(posts, color = SERIES) {
-  const el = h("span", { class: "pn-spark", title: "Views at each stored hour over 7 days; a gap is an hour with no snapshot" });
+  const el = h("span", { class: "pn-spark", title: "Views at each stored hour over 7 days; dashed across hours with no snapshot" });
   el._fill = (doc) => {
     el._fill = null;
     const vals = sparkSum(doc, posts);

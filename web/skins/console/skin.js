@@ -226,7 +226,7 @@ function tiles(root) {
         const line = sumLine(r.platform_totals[mt]);
         if (line) {
           sparks[mt].append(sparkline(line, { color: "var(--accent)", width: 200, height: 34, cls: "spark", wash: true, every: paceOfAll(r.platform_totals[mt].map((l) => l.key)) }));
-          sparks[mt].title = `Total ${mt} at each stored hour over ${st.range} days; breaks where any platform has no snapshot, or one that missed posts`;
+          sparks[mt].title = `Total ${mt} at each stored hour over ${st.range} days; dashed across hours where any platform has no snapshot, or one that missed posts`;
         }
       }
       const f = latestTotal(r.followers, r.hours);
@@ -582,7 +582,7 @@ function contentView(root) {
           const vals = sp.posts?.[`${p.platform}:${p.id}`]?.views || [];
           if (vals.some(isNum)) {
             td.replaceChildren(sparkline(vals, { color: pcolor(p.platform), every: paceOf(p.platform) }));
-            td.title = `Views at each stored hour over ${st.range} days; breaks where no snapshot was stored`;
+            td.title = `Views at each stored hour over ${st.range} days; dashed across hours with no snapshot`;
           } else {
             td.replaceChildren(h("span", { class: "dash", title: "No stored views in this range" }, DASH));
           }

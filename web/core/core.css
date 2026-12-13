@@ -153,7 +153,8 @@
 .cp-seg-wrap { flex-wrap: wrap; border-radius: 16px; }
 .cp-legend-pick button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 4px 6px; margin: -4px -6px; cursor: pointer; min-height: 32px; }
 .cp-legend-pick button[aria-pressed="true"] { font-weight: 600; background: var(--surface-2); }
-.cp-legend-pick:has([aria-pressed="true"]) button[aria-pressed="false"] { opacity: .6; }
+.cp-legend-pick:has([aria-pressed="true"]) button[aria-pressed="false"] > span { opacity: .4; }
+.cp-legend-pick button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .cp-platforms .cp-card-tools { flex-wrap: wrap; }
 .cp-chart .cp-bar { transition: opacity .12s; }
 .cp-chart:hover .cp-bar:not(.on), .cp-chart:focus .cp-bar:not(.on) { opacity: .72; }

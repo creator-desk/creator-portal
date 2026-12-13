@@ -46,7 +46,8 @@ A count a platform does not report shows as "—" and is stored as null,
 never 0. Every number carries the time it was read. Snapshots are hours
 apart, so a chart joins one reading to the next across hours with no
 snapshot. It shades those hours and draws the join dashed or faded, and the
-hover layer and the table give no number for them: they say "no snapshot".
+hover layer and the table give no number for them: they say "no snapshot"
+or "between readings".
 A platform read every few hours draws a line from one reading to the
 next. A platform's total at an hour is the sum over its posts, so an hour that
 read only some of them (a watcher's log that follows new posts alone, a
