@@ -385,7 +385,7 @@ export function waitingCounts(m) {
 /**
  * A post's hourly counts as small multiples: one chart per count the
  * platform reports (one axis each), each with its table. Hours with no
- * snapshot are shaded gaps.
+ * snapshot are shaded, and a dashed stretch joins the readings either side.
  */
 export async function historyCharts(parent, p, { compactAxis = false, height = 180 } = {}) {
   const wrap = h("div", { class: "cp-history" }, h("p", { class: "cp-muted cp-small" }, "Reading the stored hours…"));
@@ -418,7 +418,7 @@ export async function historyCharts(parent, p, { compactAxis = false, height = 1
     const series = [{ label: cap(mt), color: pcolor(p.platform), values, every }];
     const { body, table } = chartCard(wrap, {
       title: `${cap(mt)}, hourly`,
-      note: [missing ? `${plural(missing, "hour")} with no snapshot shaded; nothing is drawn across them.` : "", pace].filter(Boolean).join(" ") || null,
+      note: [missing ? `${plural(missing, "hour")} with no snapshot shaded; a dashed line joins the readings either side, with no value of its own.` : "", pace].filter(Boolean).join(" ") || null,
       cls: "cp-history-card",
     });
     lines(body, { hours, series, height, compactAxis, endLabels: true, ariaLabel: `${cap(mt)} of this post, hourly` });

@@ -5,9 +5,9 @@
 import { h, append, reducedMotion } from "../../core/dom.js";
 import { api, forget, artUrl, PHONE } from "../../core/api.js";
 import { PLATFORMS, METRICS, pname, pcolor, fmt, compact, count, isNum, isStale, DASH, ago, when, hourLabel, cap, plural, now, paceOf, paceOfAll } from "../../core/format.js";
-import { sum, sums, oldest, newestTotal, latest, lineFor, followersFor, localDate, postKey, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute } from "../../core/model.js";
+import { sum, sums, oldest, newestTotal, latest, lineFor, followersFor, localDate, postKey, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, receptionMetrics } from "../../core/model.js";
 import { href, go, under, VIEWS, RANGES } from "../../core/router.js";
-import { chartCard, lines, linesTable, hbars, columns, sparkline, dataTable, showTip, hideTip } from "../../core/charts.js";
+import { chartCard, hbars, columns, sparkline, dataTable, showTip, hideTip, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
 import { skinSwitch, showCurrent, themeSwitch, refreshButton, stateBadge, readAt, readOldest, platformTag, linkForm, linkAllButton, replyComposer, historyCharts, waitingCounts, READ_ONLY, WRITES } from "../../core/ui.js";
 import { led, logo } from "./led.js";
@@ -119,7 +119,7 @@ function sparkSum(doc, posts, metric = "views") {
 }
 
 function sparkSlot(posts, color = SERIES) {
-  const el = h("span", { class: "pn-spark", title: "Views at each stored hour over 7 days; a gap is an hour with no snapshot" });
+  const el = h("span", { class: "pn-spark", title: "Views at each stored hour over 7 days; dashed across hours with no snapshot" });
   el._fill = (doc) => {
     el._fill = null;
     const vals = sparkSum(doc, posts);
@@ -834,35 +834,8 @@ function drawReception(body, r) {
   const grid = h("div", { class: "pn-rec-grid" });
   fill(body, hero, grid);
 
-  // Followers: small multiples, each panel on its own scale.
-  const fc = chartCard(grid, { title: "Followers per platform", note: ["Each panel has its own scale. A shaded hour has no snapshot: the line breaks there rather than guess.", paceNote(fol.map((l) => l.key))].filter(Boolean).join(" "), cls: "pn-wide" });
-  const mult = h("div", { class: "pn-multiples" });
-  add(fc.body, mult);
-  for (const pl of PLATFORMS) {
-    const l = followersFor(r, pl);
-    const has = l && l.values.some(isNum);
-    const last = has ? latest(l.values) : null;
-    const cell = h(
-      "div",
-      { class: ["pn-mult", has ? "" : "empty"] },
-      h("div", { class: "pn-mult-head" }, platDot(pl), h("span", { class: "pn-mult-name" }, pname(pl)), h("span", { class: "pn-mult-value" }, has ? fmt.format(last.value) : DASH), has ? h("span", { class: "cp-muted cp-small" }, `at ${hourLabel(r.hours[last.index])}`) : null),
-    );
-    add(mult, cell);
-    if (has) {
-      lines(cell, { hours: r.hours, series: [{ label: pname(pl), color: pcolor(pl), values: l.values, every: paceOf(pl) }], height: 140, compactAxis: true, endLabels: false, ariaLabel: `${pname(pl)} followers, hourly` });
-    } else {
-      const st = M.stateOf(pl);
-      add(cell, h("div", { class: "pn-empty-panel" }, h("span", { class: "pn-empty-screen", "aria-hidden": "true" }), h("p", {}, stateBadge(st.state, st.detail)), h("p", { class: "cp-muted cp-small" }, starts[pl] ? cap(startLabel(pl)) + "." : "No follower count stored.")));
-    }
-  }
-  add(fc.table, fol.length ? linesTable(r.hours, fol.map((l) => ({ label: pname(l.key), values: l.values, every: paceOf(l.key) }))) : empty("No platform reports followers."));
-
-  // Totals per platform over time: one axis.
-  const tc = chartCard(grid, { title: `Total ${m} per platform, each hour`, note: ["The sum over each platform's stored posts. A shaded hour has no snapshot: the line breaks there rather than guess.", partialNote(r), paceNote(lineList.map((l) => l.key))].filter(Boolean).join(" "), cls: "pn-wide" });
-  const series = lineList.map((l) => ({ label: pname(l.key), color: pcolor(l.key), values: l.values, partial: partialHours(r, l.key), every: paceOf(l.key) }));
-  if (series.length) lines(tc.body, { hours: r.hours, series, height: 260, ariaLabel: `Total ${m} per platform, hourly` });
-  else add(tc.body, empty(`No platform reports ${m}.`));
-  add(tc.table, series.length ? linesTable(r.hours, series) : empty(`No platform reports ${m}.`));
+  // Every platform's followers and counts over time: one card, stacked or lines.
+  platformCard(grid, { id: "panel", metrics: receptionMetrics(r), cls: "pn-wide" });
 
   // By series.
   const sc = chartCard(grid, { title: `${cap(m)} by series`, note: "The newest counts of every post joined to a design in the series." });

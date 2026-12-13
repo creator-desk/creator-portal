@@ -58,8 +58,11 @@ why it is built this way; read it first.
 - **Unreported is not zero.** A count a platform does not report is null in
   the store, in every document and in the page. Never default it to 0.
 - **History is never invented.** A view shows the age of each number and
-  shows a missing hour as missing. Never interpolate, and never present an
-  old reading as current.
+  shows a missing hour as missing: shaded, with no number in the hover layer
+  or the table. A chart joins the readings on either side, dashed or faded,
+  because snapshots are hours apart (the owner's call); the join is drawing,
+  never a value. A stacked total that includes a join or a carried-on reading
+  says "about". Never present an old reading as current.
 - **Unattended runs raise no dialog.** A scheduled run calls a platform
   tool's binary that has not run at the screen (with the profile it is
   given now) only as `auth key --no-dialog --json`, which cannot raise a

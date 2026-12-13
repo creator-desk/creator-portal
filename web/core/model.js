@@ -1,7 +1,7 @@
 // One reading of the portal's documents, shaped for the views. Every skin
 // reads the same model, so a number means the same thing in each.
 
-import { METRICS, PLATFORMS, isNum, isoDate, now, plural, pname, paceOf, setPaces, andList } from "./format.js";
+import { METRICS, PLATFORMS, isNum, isoDate, now, plural, pname, pcolor, paceOf, setPaces, andList } from "./format.js";
 
 export const postKey = (p) => `${p.platform}:${p.id ?? p.post_id}`;
 
@@ -106,6 +106,30 @@ export function paceNote(keys) {
   const by = new Map();
   for (const k of keys) if (paceOf(k) > 1) by.set(paceOf(k), [...(by.get(paceOf(k)) || []), pname(k)]);
   return [...by].map(([n, names]) => `${andList(names)} ${names.length > 1 ? "are" : "is"} read every ${n} hours: a line joins one reading to the next.`).join(" ");
+}
+
+/**
+ * Reception's counts for platformCard: followers, then each post count,
+ * each a series per platform that has a reading, in the fixed platform order.
+ */
+export function receptionMetrics(rec) {
+  const line = (l, partial) => ({ key: l.key, label: pname(l.key), color: pcolor(l.key), values: l.values, every: paceOf(l.key), partial });
+  const has = (l) => l.values.some(isNum);
+  const order = (ls) => PLATFORMS.map((p) => ls.find((l) => l.key === p)).filter((l) => l && has(l));
+  const fol = order(rec?.followers || []);
+  return [
+    { key: "followers", label: "followers", hours: rec?.hours || [], series: fol.map((l) => line(l)), note: paceNote(fol.map((l) => l.key)) },
+    ...METRICS.map((mt) => {
+      const ls = order(rec?.platform_totals?.[mt] || []);
+      return {
+        key: mt,
+        label: mt,
+        hours: rec?.hours || [],
+        series: ls.map((l) => line(l, partialHours(rec, l.key))),
+        note: [`Summed over each platform's stored posts.`, partialNote(rec), paceNote(ls.map((l) => l.key))].filter(Boolean).join(" "),
+      };
+    }),
+  ];
 }
 
 export function model({ status, content, art }) {

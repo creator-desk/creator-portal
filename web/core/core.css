@@ -116,6 +116,7 @@
 .cp-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cp-card-head h3 { margin: 0; font-size: 1em; font-weight: 600; }
 .cp-card-tools { display: flex; align-items: center; gap: 8px; }
+.cp-platforms .cp-card-head { flex-wrap: wrap; }
 .cp-card-note { margin: 4px 0 0; color: var(--text-2); font-size: .84em; }
 .cp-card-body { margin-top: 10px; min-width: 0; }
 .cp-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--surface-2); }
@@ -143,6 +144,18 @@
 .cp-chart .cp-cross { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .cp-chart .cp-hit { fill: transparent; }
 .cp-chart .cp-dot { stroke: var(--surface); pointer-events: none; }
+.cp-joined { stroke-dasharray: 4 4; opacity: .6; }
+.cp-chart .cp-band { opacity: .9; }
+.cp-chart .cp-band-faint { opacity: .35; }
+.cp-chart .cp-band-edge { stroke: var(--surface); stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
+.cp-chart .cp-dot-total { fill: var(--text); }
+.cp-stacked .cp-hit { cursor: pointer; }
+.cp-seg-wrap { flex-wrap: wrap; border-radius: 16px; }
+.cp-legend-pick button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 4px 6px; margin: -4px -6px; cursor: pointer; min-height: 32px; }
+.cp-legend-pick button[aria-pressed="true"] { font-weight: 600; background: var(--surface-2); }
+.cp-legend-pick:has([aria-pressed="true"]) button[aria-pressed="false"] > span { opacity: .4; }
+.cp-legend-pick button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.cp-platforms .cp-card-tools { flex-wrap: wrap; }
 .cp-chart .cp-bar { transition: opacity .12s; }
 .cp-chart:hover .cp-bar:not(.on), .cp-chart:focus .cp-bar:not(.on) { opacity: .72; }
 .cp-chart:not(:hover):not(:focus) .cp-bar { opacity: 1; }
