@@ -19,7 +19,7 @@ Google.
 |---|---|---|
 | Content | Each design, every post of it on every platform, and each post's newest views, likes, comments, shares and saves with the age of the reading | the snapshot store, joined to designs by your publish ledgers, your calendar and links you make by hand |
 | Calendar | Each planned post against what went out: out, planned, due, not out, minutes early or late, and an unlinked post published near the planned time as a suggestion; and each post nothing planned, on the day it went out | your plan's `calendar.yaml` and the store |
-| Reception | Followers per platform (small multiples), totals per platform over time, totals by series, and the median by posting hour, each with a table view | the store only |
+| Reception | One chart per count (followers, views, likes and the rest) across platforms: stacked into their sum, or as lines on one axis, or one platform alone on its own axis; totals by series and the median by posting hour; each with a table view | the store only |
 | Inbox | Comments waiting for an answer on every platform, a reply box with the platform tool's dry run, and a community watcher's recent events | each platform's `comments unanswered`, read fresh |
 | Divoom | Your level, points, experience to the next level and today's missions, and the gallery's running contest (its entries and artists, and how an entry is titled) with Divoom's announcements, each with the time it was read | copies the snapshot keeps from `pixoo community rewards`, `contest` and, with `phone_messages`, `messages` |
 | Playlists | Each playlist and custom page in your plan's order, its items' art and newest counts summed (with the oldest reading time), the account's own list as last read (what is missing from it and what it has besides), how big each cut between neighbours is, and a preview that holds each design and fades through dark to the next, with its tune or the playlist's soundtrack | your plan's `playlists.json`, the store, and copies kept by `playlists refresh` |
@@ -43,8 +43,10 @@ Every view has an address (`#/content`, `#/design/<slug>`,
 platform only when you open it and say so.
 
 A count a platform does not report shows as "—" and is stored as null,
-never 0. Every number carries the time it was read. A chart breaks its
-line at an hour with no snapshot and shades it; nothing is interpolated.
+never 0. Every number carries the time it was read. Snapshots are hours
+apart, so a chart joins one reading to the next across hours with no
+snapshot. It shades those hours and draws the join dashed or faded, and the
+hover layer and the table give no number for them: they say "no snapshot".
 A platform read every few hours draws a line from one reading to the
 next. A platform's total at an hour is the sum over its posts, so an hour that
 read only some of them (a watcher's log that follows new posts alone, a
@@ -205,7 +207,8 @@ its tool, and says when it is next. A run whose tool refused its profile
 does not count. A run at the screen reads it whenever
 asked. `read_every` sets any platform's pace. Its numbers count as stale
 two hours past its pace, and its chart joins one reading to the next. An
-hour between them has no value of its own, and a longer wait is a gap.
+hour between them has no value of its own, and a longer wait is a gap, joined
+dashed and shaded.
 
 A scheduled run happens with nobody at the screen, so it never calls a
 tool in a way that could put up a dialog:
@@ -660,9 +663,17 @@ The other parts:
   stylesheet under `web/skins/`. The charts follow one design method:
   - a fixed colour per platform, validated for colour-vision deficiency in
     light and in dark;
-  - one axis per chart, and small multiples for followers;
+  - one axis per chart. Followers and each post count are one chart, stacked
+    by platform into their sum (labelled "all platforms": someone who follows
+    on two platforms counts twice), or switched to lines on one axis to
+    compare them. Tapping a platform's name or band shows it alone on its own
+    axis, so a small account's growth is visible. Bands run steadiest at the
+    bottom, reordered as little as needed so that no two colours the palette
+    validator cannot tell apart touch (`CLASH` in `web/core/charts.js`);
   - direct labels, a table view for every chart, and a hover layer;
-  - gaps shown, never drawn across.
+  - gaps shaded and joined by a dashed or faded stretch, which has no
+    number of its own. A stacked platform's last reading is carried on,
+    faded, until its next.
 - **The phone page is that same frontend.** `make site` copies `web/` and
   lays `site/` over it: a sign-in page, and a `core/api.js` that answers
   from the copy instead of the portal.

@@ -229,3 +229,70 @@ test("a person whose following is not known is in neither list", async () => {
   assert.deepEqual(who({ comments: 2, follows_you: true, you_follow: false }), ["all", "commenters", "followers", "unreturned"]);
   assert.deepEqual(who({ comments: 0, follows_you: false, you_follow: true }), ["all", "oneway"]);
 });
+
+test("with join, readings across a gap are joined by a dashed path, and the gap stays without a value", () => {
+  const x = (i) => i;
+  const y = (v) => v;
+  const { d, dashed, ends, lone } = c.pathFor([1, 2, null, null, 5, 6], x, y, 1, { join: true });
+  assert.equal(dashed, "M1.0,2.0L4.0,5.0", "the join crosses the gap");
+  assert.equal(d, "M0.0,1.0L1.0,2.0M4.0,5.0L5.0,6.0", "the solid line still breaks there");
+  assert.deepEqual(ends, [1, 4], "the readings on either side are marked");
+  assert.deepEqual(lone, []);
+  assert.deepEqual(c.pathFor([3], x, y, 1, { join: true }).lone, [0], "a single reading is still a point");
+  const hours = ["2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z", "2026-12-10T02:00:00Z"];
+  assert.equal(c.said({ values: [1, null, 3] }, hours, 1), "no snapshot", "the hover layer and table give no number for a joined hour");
+});
+
+test("a stack draws each reading, joins across gaps, holds a last reading, and nothing before the first", () => {
+  const { drawn, kind, last } = c.stackValues([null, 10, null, null, 40, null, null], 1);
+  assert.deepEqual(drawn, [null, 10, 20, 30, 40, 40, 40]);
+  assert.deepEqual(kind, [null, "read", "joined", "joined", "read", "between", "held"]);
+  assert.equal(last, 4);
+  assert.deepEqual(c.stackValues([10, null, null, 40], 3).kind, ["read", "between", "between", "read"], "within its pace, a straight line between readings");
+  assert.deepEqual(c.stackValues([null, null], 1).drawn, [null, null]);
+});
+
+test("a stack's total sums what each platform draws and says when it is not all readings", () => {
+  const a = c.stackValues([100, 100, 100], 1);
+  const b = c.stackValues([null, 5, null], 1);
+  assert.deepEqual(c.stackTotal([a, b], 3), [
+    { value: 100, estimated: false },
+    { value: 105, estimated: false },
+    { value: 105, estimated: true },
+  ]);
+  assert.deepEqual(c.stackTotal([c.stackValues([null], 1)], 1), [{ value: null, estimated: false }], "nothing read is no total, not 0");
+});
+
+test("the steadiest series is stacked lowest", () => {
+  const steady = { key: "divoom", values: [1000, 1001, 1002, 1003] };
+  const growing = { key: "tiktok", values: [1, 5, 20, 80] };
+  const once = { key: "youtube", values: [null, 3, null, null] };
+  assert.deepEqual(c.stackOrder([growing, once, steady]).map((sr) => sr.key), ["divoom", "tiktok", "youtube"]);
+});
+
+test("a stack never puts two platforms whose colours clash side by side, when some order avoids it", () => {
+  const sr = (key, values) => ({ key, values });
+  // Steadiest first would be instagram, threads, facebook, divoom: instagram and threads clash.
+  const order = c.stackOrder([sr("divoom", [1, 9]), sr("instagram", [100, 100]), sr("facebook", [100, 103]), sr("threads", [100, 101])]).map((x) => x.key);
+  assert.deepEqual(order, ["instagram", "facebook", "threads", "divoom"], "the closest order to steadiest-first with no clash");
+  // With no clash-free order (each pair here clashes but divoom), steadiest first.
+  assert.deepEqual(c.stackOrder([sr("instagram", [5, 5]), sr("threads", [5, 6]), sr("youtube", [5, 9])]).map((x) => x.key), ["instagram", "threads", "youtube"]);
+  // The fixed platform order is clash-free, so all six can always stack.
+  const all = ["divoom", "instagram", "facebook", "threads", "tiktok", "youtube"];
+  for (let i = 1; i < all.length; i++) assert.ok(!c.CLASH.has(`${all[i - 1]}|${all[i]}`));
+});
+
+test("reception's counts are followers then each post count, a series per platform that has a reading", () => {
+  const rec = {
+    hours: ["2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z"],
+    followers: [{ key: "tiktok", values: [5, 6] }, { key: "divoom", values: [100, null] }, { key: "youtube", values: [null, null] }],
+    platform_totals: { views: [{ key: "divoom", values: [10, 12] }] },
+    partial: { divoom: ["2026-12-10T01:00:00Z"] },
+  };
+  const ms = m.receptionMetrics(rec);
+  assert.deepEqual(ms.map((x) => x.key), ["followers", ...f.METRICS]);
+  assert.deepEqual(ms[0].series.map((sr) => sr.key), ["divoom", "tiktok"], "fixed platform order; one with no reading is left out");
+  assert.equal(ms[0].series[0].color, "var(--divoom)");
+  assert.ok(ms[1].series[0].partial.has("2026-12-10T01:00:00Z"));
+  assert.deepEqual(ms[2].series, [], "no platform reports likes");
+});

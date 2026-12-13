@@ -7,8 +7,8 @@ import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
 import { PLATFORMS, METRICS, pname, pcolor, stateLabel, fmt, count, isNum, ago, when, hourLabel, cap, plural, isoDate, DASH, now, paceOf, paceOfAll } from "../../core/format.js";
-import { sum, oldest, newestTotal, latest, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey } from "../../core/model.js";
-import { chartCard, lines, linesTable, hbars, columns, sparkline, dataTable, legend } from "../../core/charts.js";
+import { sum, oldest, newestTotal, latest, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
+import { chartCard, hbars, columns, sparkline, dataTable, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
 import { skinSwitch, themeSwitch, refreshButton, stateBadge, num, readAt, readOldest, platformTag, linkForm, linkAllButton, replyComposer, historyCharts, waitingCounts, READ_ONLY } from "../../core/ui.js";
 import { playlistsView } from "../../core/playlists.js";
@@ -1099,53 +1099,16 @@ export function mount(root, ctx) {
     const cards = h("div", { class: "g-cards" });
     root.append(cards);
 
-    // Followers: small multiples, each platform on its own scale.
+    // Every platform's followers and counts over time: one card, stacked or lines.
     {
-      const { body, table } = chartCard(cards, { title: "Followers per platform", note: ["Each panel has its own scale. Shaded hours have no snapshot.", paceNote(PLATFORMS.filter((pl) => followersFor(r, pl)?.values.some(isNum)))].filter(Boolean).join(" "), cls: "g-wide" });
-      const grid = h("div", { class: "g-multiples" });
+      const card = platformCard(cards, { id: "gallery", metrics: receptionMetrics(r), cls: "g-wide" });
       const none = h("ul", { class: "g-fol-empty" });
-      const wrap = h("div", { class: "g-fol-wrap" }, grid);
-      body.append(wrap);
-      const shown = [];
-      const cells = [];
       for (const pl of PLATFORMS) {
-        const line = followersFor(r, pl);
-        const lvv = line ? latest(line.values) : null;
-        if (!lvv) {
-          const st = statusOf(pl);
-          none.append(h("li", {}, h("span", { class: "g-fol-name" }, platformTag(pl, { hollow: true }), h("span", { class: "g-muted g-small g-block" }, startsText(fp, pl))), stateBadge(st.state, st.detail)));
-          continue;
-        }
-        shown.push({ label: pname(pl), color: pcolor(pl), values: line.values, every: paceOf(pl) });
-        const cell = h("div", { class: "g-multiple" }, h("div", { class: "g-multiple-head" }, platformTag(pl), h("span", {}, h("strong", {}, fmt.format(lvv.value)), h("span", { class: "g-muted g-small" }, ` at ${hourLabel(r.hours[lvv.index])}`))));
-        grid.append(cell);
-        cells.push({ cell, pl, line });
+        if (latest(followersFor(r, pl)?.values)) continue;
+        const st = statusOf(pl);
+        none.append(h("li", {}, h("span", { class: "g-fol-name" }, platformTag(pl, { hollow: true }), h("span", { class: "g-muted g-small g-block" }, startsText(fp, pl))), stateBadge(st.state, st.detail)));
       }
-      if (none.children.length) wrap.append(h("div", { class: "g-fol-side" }, h("p", { class: "g-fol-side-title" }, "No follower count yet"), none));
-      else wrap.classList.add("g-fol-all");
-      // Drawn once every panel is in place: a chart is as wide as its panel.
-      for (const { cell, pl, line } of cells) {
-        lines(cell, { hours: r.hours, series: [{ label: `${pname(pl)} followers`, color: pcolor(pl), values: line.values, every: paceOf(pl) }], height: 170, compactAxis: true, endLabels: false, ariaLabel: `${pname(pl)} followers at each hour` });
-      }
-      if (!shown.length) grid.append(h("p", { class: "g-chart-empty" }, "No platform has reported a follower count yet."));
-      table.append(shown.length ? linesTable(r.hours, shown) : h("p", { class: "g-muted" }, "No follower counts stored."));
-    }
-
-    // Totals over time.
-    {
-      const series = withData.map((p) => ({ label: pname(p), color: pcolor(p), values: lineFor(r, metric, p).values, partial: partialHours(r, p), every: paceOf(p) }));
-      const { body, table } = chartCard(cards, {
-        title: `Total ${metric} per platform`,
-        note: series.length ? ["The sum over each platform's stored posts at each hour. Shaded hours have no snapshot.", partialNote(r), paceNote(withData)].filter(Boolean).join(" ") : null,
-        cls: "g-wide",
-      });
-      if (!series.length) {
-        body.append(h("p", { class: "g-chart-empty" }, `Not reported: no platform read so far counts ${metric}.`));
-        table.append(h("p", { class: "g-muted" }, `No platform reports ${metric}.`));
-      } else {
-        lines(body, { hours: r.hours, series, height: 260, ariaLabel: `Total ${metric} per platform at each hour` });
-        table.append(linesTable(r.hours, series));
-      }
+      if (none.children.length) card.append(h("div", { class: "g-fol-side" }, h("p", { class: "g-fol-side-title" }, "No follower count yet"), none));
     }
 
     // By series.
@@ -1180,7 +1143,6 @@ export function mount(root, ctx) {
       else columns(body, { items: ph, color: pcolor(lead), height: 220, ariaLabel: `Median ${metric} by posting hour` });
       table.append(dataTable(["Hour", "Posts", `Median ${metric}`], ph.map((x) => x.row)));
     }
-    if (withData.length > 1) cards.prepend(legend(withData.map((p) => ({ label: pname(p), color: pcolor(p) }))));
   }
 
   // ---- Inbox -------------------------------------------------------------------------
