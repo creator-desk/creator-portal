@@ -305,3 +305,12 @@ test("a stacked hour that read only some posts says so, and gives no number", ()
   const total = c.stackTotal([c.stackValues(sr.values)], 3)[1];
   assert.equal(total.estimated, true, "the total there is not a reading");
 });
+
+test("an all-platform total adds each line's newest reading, at the oldest of their hours, and is null with none", () => {
+  const hours = ["2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z", "2026-12-10T02:00:00Z"];
+  const ls = [{ key: "divoom", values: [10, 12, 15] }, { key: "instagram", values: [5, 6, null] }, { key: "tiktok", values: [null, null, null] }];
+  assert.deepEqual(m.latestTotal(ls, hours), { total: 21, at: hours[1] });
+  assert.deepEqual(m.latestTotal([{ values: [null] }], hours), { total: null, at: null }, "nothing read is no total, not 0");
+  assert.deepEqual(m.sumLine(ls), [15, 18, null], "a sum only where every platform with a reading has one");
+  assert.equal(m.sumLine([{ values: [null] }]), null);
+});

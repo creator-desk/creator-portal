@@ -486,7 +486,15 @@ a.g-tile:hover .g-pill-flag, a.g-tile:focus-visible .g-pill-flag, .g-pill-flag.g
   .g-sheet-top { grid-template-columns: minmax(0, 1fr); }
   .g-sheet-big { max-width: 360px; }
   .g-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .g-stat-tiles { grid-template-columns: minmax(0, 1fr); }
+  /* Three small tiles in a row: one glance, no scrolling past them. */
+  .g-stat-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .g-stat-tile { padding: 12px 12px 10px; border-radius: 14px; }
+  .g-stat-n { font-size: 22px; margin-top: 2px; }
+  .g-stat-label, .g-stat-sub { font-size: 11px; }
+  .g-stat-sub, .g-stat-sub * { white-space: normal; overflow-wrap: anywhere; }
+  .cp-spark.g-stat-spark { height: 30px; padding-top: 8px; }
+  .g-hero { padding: 18px 20px; }
+  .g-hero-n { font-size: 44px; }
   .g-filter-note { margin-left: 0; }
 }
 @media (max-width: 600px) {

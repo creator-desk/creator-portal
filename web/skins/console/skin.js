@@ -8,7 +8,7 @@ import { h, icon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, under, VIEWS as SHOWN } from "../../core/router.js";
 import { PLATFORMS, METRICS, pname, pcolor, fmt, isNum, DASH, ago, when, hourLabel, isStale, cap, plural, now, isoDate, stateLabel, paceOf, paceOfAll } from "../../core/format.js";
-import { sum, sums, oldest, newestTotal, latest, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
+import { sum, sums, oldest, newestTotal, latest, latestTotal, sumLine, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
 import { chartCard, hbars, columns, sparkline, dataTable, hideTip, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
 import { skinSwitch, showCurrent, themeSwitch, refreshButton, stateBadge, num, readAt, readOldest, platformTag, linkForm, linkAllButton, replyComposer, historyCharts, toast, dialog, waitingCounts, READ_ONLY } from "../../core/ui.js";
@@ -79,27 +79,6 @@ function notice(...kids) {
   return h("div", { class: "notice" }, h("span", { class: "ico", "aria-hidden": "true" }, "i"), h("div", {}, ...kids));
 }
 
-/** The sum of every platform's line at each hour, a gap wherever one of them has none. */
-function sumLine(ls) {
-  const withData = (ls || []).filter((l) => l.values.some(isNum));
-  if (!withData.length) return null;
-  const n = withData[0].values.length;
-  return Array.from({ length: n }, (_, i) => (withData.every((l) => isNum(l.values[i])) ? withData.reduce((a, l) => a + l.values[i], 0) : null));
-}
-
-/** The newest value of each platform's line, summed, with the oldest of their hours. */
-function latestTotal(ls, hours) {
-  let total = null;
-  let at = null;
-  for (const l of ls || []) {
-    const x = latest(l.values);
-    if (!x) continue;
-    total = (total ?? 0) + x.value;
-    const hr = hours[x.index];
-    if (!at || hr < at) at = hr;
-  }
-  return { total, at };
-}
 
 const segButtons = (label, options, current, onpick) =>
   h(

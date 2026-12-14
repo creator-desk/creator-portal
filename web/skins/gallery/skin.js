@@ -7,7 +7,7 @@ import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
 import { PLATFORMS, METRICS, pname, pcolor, stateLabel, fmt, count, isNum, ago, when, hourLabel, cap, plural, isoDate, DASH, now, paceOf, paceOfAll } from "../../core/format.js";
-import { sum, oldest, newestTotal, latest, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
+import { sum, oldest, newestTotal, latest, latestTotal, sumLine, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
 import { chartCard, hbars, columns, sparkline, dataTable, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
 import { skinSwitch, themeSwitch, refreshButton, stateBadge, num, readAt, readOldest, platformTag, linkForm, linkAllButton, replyComposer, historyCharts, waitingCounts, READ_ONLY } from "../../core/ui.js";
@@ -1059,40 +1059,39 @@ export function mount(root, ctx) {
   function drawReception(root, r, metric, fp) {
     const withData = PLATFORMS.filter((p) => (lineFor(r, metric, p)?.values || []).some(isNum));
     const statusOf = (p) => (r.status || []).find((x) => x.platform === p) || m.stateOf(p);
-    const postsOn = (p) => m.posts.filter((x) => x.platform === p);
-    const lead = m.active.find((p) => isNum(newestTotal(postsOn(p), metric).total)) || m.active[0] || "divoom";
-
-    // The headline: each post's newest reading. The change is between the
-    // first and last hours that read every post.
-    const leadPosts = postsOn(lead);
-    const newest = newestTotal(leadPosts, metric);
-    const heroLine = lineFor(r, metric, lead);
-    const lv = heroLine ? latest(heroLine.values) : null;
-    const fv = heroLine ? earliest(heroLine.values) : null;
+    // The headline and its tiles add up every platform, each post's newest
+    // reading; the strip above and the chart below show each platform.
+    const fromKeys = (ls) => ls.filter((l) => l.values.some(isNum)).map((l) => l.key);
+    const named = (keys) => (keys.length && keys.length < PLATFORMS.length ? keys.map(pname).join(", ") : "every platform");
+    const counted = (mt) => [...new Set(m.posts.filter((p) => isNum(p.counts?.[mt])).map((p) => p.platform))];
+    const newest = newestTotal(m.posts, metric);
+    const heroKeys = counted(metric);
+    const heroLine = sumLine(r.platform_totals?.[metric]);
+    const lv = heroLine ? latest(heroLine) : null;
+    const fv = heroLine ? earliest(heroLine) : null;
     const hero = h("section", { class: "g-hero" });
     if (isNum(newest.total)) {
       const delta = lv ? lv.value - fv.value : 0;
       append(hero, [
-        h("p", { class: "g-eyebrow" }, `Total ${metric}, ${pname(lead)}`),
+        h("p", { class: "g-eyebrow" }, `Total ${metric}, all platforms`),
         h("p", { class: "g-hero-n" }, fmt.format(newest.total)),
-        h("p", { class: "g-hero-sub" }, leadPosts.length > 1 ? "Each post's newest reading, the oldest " : "", readAt(newest.at, { every: paceOf(lead) }), "."),
+        h("p", { class: "g-hero-sub" }, "Each post's newest reading, the oldest ", readAt(newest.at, { every: paceOfAll(heroKeys) }), ` · ${named(heroKeys)}.`),
         lv && fv.index !== lv.index ? h("p", { class: "g-hero-delta" }, icon(delta > 0 ? "up" : delta < 0 ? "down" : "minus", 14), `${delta > 0 ? "+" : ""}${fmt.format(delta)} from ${hourLabel(r.hours[fv.index])} to ${hourLabel(r.hours[lv.index])}`) : null,
       ]);
     } else {
-      hero.append(h("p", { class: "g-eyebrow" }, `Total ${metric}`), h("p", { class: "g-hero-n g-none" }, DASH), h("p", { class: "g-hero-sub" }, `No platform that has been read reports ${metric}.`));
+      hero.append(h("p", { class: "g-eyebrow" }, `Total ${metric}, all platforms`), h("p", { class: "g-hero-n g-none" }, DASH), h("p", { class: "g-hero-sub" }, `No platform that has been read reports ${metric}.`));
     }
     const tiles = h("div", { class: "g-stat-tiles" });
-    const tileFor = (label, line, value, at) => {
-      const t = h("div", { class: "g-stat-tile" }, h("p", { class: "g-stat-label" }, `${label}, ${pname(lead)}`), h("p", { class: "g-stat-n" }, count(value)), h("p", { class: "g-stat-sub" }, isNum(value) ? readAt(at, { every: paceOf(lead) }) : "not reported"));
-      if (line?.values.some(isNum)) t.append(sparkline(line.values, { color: pcolor(lead), width: 200, height: 40, cls: "cp-spark g-stat-spark", wash: true, every: paceOf(lead) }));
+    const tileFor = (label, keys, line, value, at) => {
+      const t = h("div", { class: "g-stat-tile", title: isNum(value) ? `${label}: ${named(keys)}` : undefined }, h("p", { class: "g-stat-label" }, label), h("p", { class: "g-stat-n" }, count(value)), h("p", { class: "g-stat-sub" }, isNum(value) ? readAt(at, { every: paceOfAll(keys) }) : "not reported"));
+      if (line?.some(isNum)) t.append(sparkline(line, { color: "var(--accent)", width: 200, height: 40, cls: "cp-spark g-stat-spark", wash: true, every: paceOfAll(keys) }));
       tiles.append(t);
     };
-    const folLine = followersFor(r, lead);
-    const fol = latest(folLine?.values);
-    tileFor("Followers", folLine, fol?.value, fol && r.hours[fol.index]);
+    const fol = latestTotal(r.followers, r.hours);
+    tileFor("Followers", fromKeys(r.followers || []), sumLine(r.followers), fol.total, fol.at);
     for (const mt of ["views", "likes", "comments"].filter((x) => x !== metric).slice(0, 2)) {
-      const x = newestTotal(leadPosts, mt);
-      tileFor(cap(mt), lineFor(r, mt, lead), x.total, x.at);
+      const x = newestTotal(m.posts, mt);
+      tileFor(cap(mt), counted(mt), sumLine(r.platform_totals?.[mt]), x.total, x.at);
     }
     root.append(h("div", { class: "g-hero-row" }, hero, tiles));
 
@@ -1123,7 +1122,7 @@ export function mount(root, ctx) {
         .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
       const { body, table } = chartCard(cards, { title: `${cap(metric)} by series`, note: "The newest counts of every post joined to a design in the series." });
       if (!items.length || !items.some((i) => isNum(i.value))) body.append(h("p", { class: "g-chart-empty" }, items.length ? `Not reported for ${metric}.` : "No post is joined to a series yet."));
-      else hbars(body, { items, color: pcolor(lead), ariaLabel: `${metric} by series`, labelWidth: 130 });
+      else hbars(body, { items, color: "var(--accent)", ariaLabel: `${metric} by series`, labelWidth: 130 });
       table.append(dataTable(["Series", "Posts", cap(metric)], items.map((i) => i.row)));
     }
 
@@ -1140,7 +1139,7 @@ export function mount(root, ctx) {
         note: `Each post's newest count, grouped by the hour it went out (${(r.timezone || "local").replace(/_/g, " ")}). Older posts have had longer to collect.`,
       });
       if (!ph.some((x) => isNum(x.value))) body.append(h("p", { class: "g-chart-empty" }, `Not reported for ${metric}.`));
-      else columns(body, { items: ph, color: pcolor(lead), height: 220, ariaLabel: `Median ${metric} by posting hour` });
+      else columns(body, { items: ph, color: "var(--accent)", height: 220, ariaLabel: `Median ${metric} by posting hour` });
       table.append(dataTable(["Hour", "Posts", `Median ${metric}`], ph.map((x) => x.row)));
     }
   }
