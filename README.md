@@ -102,7 +102,7 @@ reads again.
 ## Affiliate
 
 The brand's Amazon Associates figures come from
-`amz-assoc`, the family's Amazon Associates CLI. Amazon
+`amz-assoc`, a command-line tool for Amazon Associates. Amazon
 publishes no reporting API for Associates, so `amz-assoc` reads the Reports
 page in a minimized Chrome window on the owner's profile. Each call takes
 about 6 s. A read makes three calls in a row:
