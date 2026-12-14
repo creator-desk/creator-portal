@@ -288,11 +288,12 @@ SQLite database it fills once an hour, and nothing else:
 pace is plenty for counts.
 
 Instagram, Facebook and Threads are read every 6 hours. One Meta app reads
-all three, and Meta blocked it after a day of hourly reads. A scheduled run
-skips a platform until its pace has passed since the last run that called
-its tool, and says when it is next. A run whose tool refused its profile
-does not count. A run at the screen reads it whenever
-asked. `read_every` sets any platform's pace. Its numbers count as stale
+all three, and Meta blocked it after a day of hourly reads. Every run,
+scheduled or at the screen, the portal's Refresh included, skips a platform
+until its pace has passed since the last run that called its tool, and says
+when it is next. A run whose tool refused its profile does not count. Only
+`creator-portal snapshot --platform <name>` reads it before its turn.
+`read_every` sets any platform's pace. Its numbers count as stale
 two hours past its pace, and its chart joins one reading to the next. An
 hour between them has no value of its own, and a longer wait is a gap, joined
 dashed and shaded.

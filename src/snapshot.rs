@@ -391,16 +391,20 @@ fn one(
     };
 
     // Whether this run leaves the platform alone: its hour is stored, or a
-    // platform read every few hours is not due in a scheduled run (counted
-    // from the last hour its tool was called, by any run). Asked again once
-    // the lock is held, since another run may have called it meanwhile.
+    // platform read every few hours is not due (counted from the last hour
+    // its tool was called, by any run). The pace holds for every run, the
+    // page's Refresh included: Meta has blocked an app after a day of
+    // hourly reads. Only a run that names the platform (`--platform`)
+    // reads it before its turn. Asked again once the lock is held, since
+    // another run may have called it meanwhile.
+    let named = opts.only.contains(&p.name);
     let not_due = |store: &Store| -> Result<Option<PlatformResult>, CliError> {
         if !opts.again && store.hour_done(&p.name, hour)? {
             let why = "this hour is already stored".to_string();
             return Ok(Some(result(&p.name, "skipped", Some(why))));
         }
         let every = cfg.every(p);
-        if opts.scheduled && every > 1 {
+        if !named && every > 1 {
             let last = store.last_call_hour(&p.name)?;
             if let Some(next) = last.and_then(|h| later(&h, every)) {
                 if next.as_str() > hour {
@@ -787,7 +791,26 @@ esac"#
         }
         assert_eq!(store.last_call_hour("youtube").unwrap(), Some(ago(6)));
 
-        // A run at the screen reads it whenever asked.
+        // The page's Refresh (unscheduled, every platform, again) waits
+        // its turn too.
+        let mut store = store_after("refresh", 1).0;
+        let opts = Options {
+            scheduled: false,
+            again: true,
+            only: vec![],
+        };
+        let r = run(&cfg, &mut store, &opts).unwrap();
+        assert_eq!(
+            r.platforms[0].state, "skipped",
+            "{:?}",
+            r.platforms[0].detail
+        );
+        assert_eq!(
+            r.platforms[1].state, "ok",
+            "an hourly platform is read as before"
+        );
+
+        // A run that names the platform reads it whenever asked.
         let mut store = store_after("at-the-screen", 1).0;
         let opts = Options {
             scheduled: false,

@@ -291,7 +291,9 @@ struct SnapshotArgs {
     #[arg(long)]
     again: bool,
     /// Only this platform (repeatable); `website` names the site's read,
-    /// `affiliate` the Amazon Associates read.
+    /// `affiliate` the Amazon Associates read. A platform named here is
+    /// read even before its `read_every` turn; otherwise every run waits
+    /// for it, the page's Refresh included.
     #[arg(long = "platform")]
     platforms: Vec<String>,
 }
