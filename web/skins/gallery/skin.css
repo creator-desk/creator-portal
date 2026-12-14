@@ -163,7 +163,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
 .g-strip-soon { flex: 1 1 240px; justify-content: flex-end; }
 /* The strip's table: one row per platform, one column per count, so a count
    lines up with the same count on every platform. */
-.g-ptable-wrap { overflow-x: auto; }
+.g-ptable-wrap { overflow-x: auto; border-radius: 6px; }
+.g-ptable-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .g-ptable { border-collapse: collapse; font-size: 13px; }
 .g-ptable th, .g-ptable td { padding: 4px 0 4px 18px; text-align: right; white-space: nowrap; vertical-align: baseline; }
 .g-ptable .g-ptable-name { padding-left: 0; padding-right: 6px; text-align: left; }

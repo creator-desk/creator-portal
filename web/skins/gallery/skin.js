@@ -266,7 +266,7 @@ export function mount(root, ctx) {
       })
       .catch(() => {});
     const allPosts = rows.flatMap((r) => r.posts);
-    return h("div", { class: "g-ptable-wrap" }, table, same ? h("p", { class: "g-ptable-note" }, readOldest(allPosts), live.length > 1 ? ", every platform above" : "") : null);
+    return h("div", { class: "g-ptable-wrap", role: "region", "aria-label": "Counts on each platform", tabindex: "0" }, table, same ? h("p", { class: "g-ptable-note" }, readOldest(allPosts), live.length > 1 ? ", every platform above" : "") : null);
   }
 
   function summarizeStarts(first, others) {
