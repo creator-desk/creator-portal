@@ -210,6 +210,10 @@ pub fn records(cfg: &Config, store: &Store) -> Result<Records, CliError> {
                 None
             }
         });
+    let sent = sent.map(|log| crate::sent::SentLog {
+        tz: Some(calendar.tz()),
+        ..log
+    });
     if let Some(s) = &sent {
         warnings.extend(s.warnings.iter().cloned());
         if let Some(at) = s.old_since(Timestamp::now()) {

@@ -64,6 +64,9 @@ pub struct SentLog {
     /// What in the file was not as expected: said beside the view, so an
     /// unreadable shape never passes for "nothing recorded".
     pub warnings: Vec<String>,
+    /// The plan's time zone, for a record time written as an instant (with
+    /// an offset or `Z`); without it such a time matches no slot.
+    pub tz: Option<jiff::tz::TimeZone>,
 }
 
 /// Hours after which the scheduler's records are said to be old.
@@ -75,7 +78,16 @@ impl SentLog {
     /// of day to compare is the design's only record on that platform taken;
     /// a record for another time is never another slot's evidence.
     pub fn find(&self, platform: &str, design: &str, at: Option<&str>) -> Option<&Sent> {
-        let timed = |t: &str| minute(t).is_some();
+        let tz = self.tz.as_ref();
+        let minute = |t: &str| minute(t, tz);
+        // A record time that names a time at all, placeable here or not, is
+        // never taken as untimed.
+        let timed = |t: &str| {
+            parse_time(t).is_some()
+                || t.parse::<jiff::civil::DateTime>().is_ok()
+                || t.get(..16)
+                    .is_some_and(|x| x.parse::<jiff::civil::DateTime>().is_ok())
+        };
         let at = at.and_then(minute);
         let mine = || {
             self.posts
@@ -134,14 +146,14 @@ pub fn load(path: &Path) -> Result<SentLog, CliError> {
     Ok(parse(&v))
 }
 
-/// A planned local time to the minute, however it is written: with or
-/// without seconds, or an offset after it.
-fn minute(t: &str) -> Option<jiff::civil::DateTime> {
-    let dt = t
-        .parse::<jiff::civil::DateTime>()
-        .ok()
-        .or_else(|| t.get(..19)?.parse().ok())
-        .or_else(|| t.get(..16)?.parse().ok())?;
+/// A planned local time to the minute. A bare local time is read as
+/// written, with or without seconds; one with an offset or `Z` is an
+/// instant, turned into the plan's zone, and matches nothing without it.
+fn minute(t: &str, tz: Option<&jiff::tz::TimeZone>) -> Option<jiff::civil::DateTime> {
+    let dt = match parse_time(t) {
+        Some(instant) => instant.to_zoned(tz?.clone()).datetime(),
+        None => t.parse::<jiff::civil::DateTime>().ok()?,
+    };
     dt.with().second(0).subsec_nanosecond(0).build().ok()
 }
 
@@ -236,6 +248,7 @@ pub fn parse(v: &Value) -> SentLog {
         posts,
         updated_at,
         warnings,
+        tz: None,
     }
 }
 
@@ -311,12 +324,36 @@ mod tests {
         );
         assert!(
             secs.find("tiktok", "example-lake", Some("2026-12-12T13:00"))
+                .is_none(),
+            "an instant with no zone to read it in matches nothing"
+        );
+        let ny = Some(jiff::tz::TimeZone::get("America/New_York").unwrap());
+        let secs = SentLog {
+            tz: ny.clone(),
+            ..secs
+        };
+        assert!(
+            secs.find("tiktok", "example-lake", Some("2026-12-12T13:00"))
                 .is_some(),
             "with an offset"
         );
         assert!(secs
             .find("tiktok", "example-lake", Some("2026-12-12T13:01"))
             .is_none());
+        let utc = parse(
+            &serde_json::json!({"posts": {"tiktok/example-lake": {"state": "sent",
+            "at": "2026-12-12T18:00:00Z"}, "tiktok/example-lake-2": {"design": "example-lake",
+            "platform": "tiktok", "state": "sent", "at": "2026-12-12T18:00"}}}),
+        );
+        let utc = SentLog { tz: ny, ..utc };
+        assert_eq!(
+            utc.find("tiktok", "example-lake", Some("2026-12-12T13:00"))
+                .unwrap()
+                .at
+                .as_deref(),
+            Some("2026-12-12T18:00:00Z"),
+            "18:00 in UTC is the 13:00 slot in New York, not the 18:00 one"
+        );
         assert!(log.find("tiktok", "example-hill", None).is_none());
         assert_eq!(
             log.find("instagram", "example-twice", Some("2026-12-13T09:00"))
