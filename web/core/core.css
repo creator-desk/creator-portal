@@ -324,3 +324,18 @@
 .cp-people-events li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .cp-people-rest ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
 .cp-people-rest li { display: inline-flex; gap: 8px; align-items: baseline; }
+
+/* The Website section under Reception (core/website.js). */
+.cp-site { margin-top: 28px; display: grid; gap: 14px; }
+.cp-site-head { display: grid; gap: 2px; }
+.cp-site-title { margin: 0; font-size: 1.15em; font-weight: 650; }
+.cp-site-sub, .cp-site-state { margin: 0; font-size: .88em; }
+.cp-site-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-2); }
+.cp-site-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.cp-site-tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--cp-radius); padding: 10px 14px; }
+.cp-site-tile-label { margin: 0; color: var(--text-2); font-size: .82em; }
+.cp-site-tile-n { margin: 2px 0 0; font-size: 1.5em; font-weight: 650; font-variant-numeric: tabular-nums; }
+.cp-site-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.cp-site-wide { grid-column: 1 / -1; }
+.cp-site-more { margin: 4px 0 0; font-size: .84em; }
+.cp-site .cp-data + .cp-data { margin-top: 12px; }

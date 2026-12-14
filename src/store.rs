@@ -130,6 +130,29 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE links ADD COLUMN source TEXT NOT NULL DEFAULT 'hand';
     "#,
+    // 3 -> 4: the brand site's visits (Cloudflare Web Analytics), by UTC
+    // day: the day's total (kind `total`, key ''), and by page, referrer
+    // and country. `website_days` names the days a read covered, so a day
+    // with no visits reads 0 and a day never read stays missing;
+    // `website_source` the account and host they were read for.
+    r#"
+    CREATE TABLE website_days (
+        day TEXT PRIMARY KEY,
+        read_at TEXT NOT NULL
+    );
+    CREATE TABLE website_source (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        source TEXT NOT NULL
+    );
+    CREATE TABLE website (
+        day TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        visits INTEGER NOT NULL,
+        views INTEGER NOT NULL,
+        PRIMARY KEY (day, kind, key)
+    );
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

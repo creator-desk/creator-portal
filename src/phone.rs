@@ -55,6 +55,26 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
         v["status"] = json!(status);
         reception.insert(days.to_string(), v);
     }
+    // The site's counts, as the Reception ranges have them. Totals only, as
+    // Cloudflare gives them; why a read failed stays on this computer.
+    let website = match crate::website::configured(cfg) {
+        None => Value::Null,
+        Some(_) => {
+            let mut m = Map::new();
+            for days in [7, 30, 90] {
+                let mut v = value(crate::website::view(cfg, store, days)?)?;
+                // Of the read, only these: a field added later stays on
+                // this computer until it is named here.
+                let read = &v["read"];
+                v["read"] = json!({
+                    "state": read["state"], "last_ok": read["last_ok"], "last_try": read["last_try"],
+                    "from": read["from"], "to": read["to"], "partial": read["partial"],
+                });
+                m.insert(days.to_string(), v);
+            }
+            Value::Object(m)
+        }
+    };
     let mut sparks = Map::new();
     for days in [7, 30] {
         sparks.insert(days.to_string(), value(views::sparks(store, days)?)?);
@@ -83,6 +103,7 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
         "content": unwarned(value(&content)?),
         "calendar": calendar_copy(unwarned(value(views::calendar(store, &rec, "0000-01-01", "9999-12-31")?)?)),
         "reception": reception,
+        "website": website,
         "sparks": sparks,
         "history": history,
         "history_days": HISTORY_DAYS,
@@ -264,6 +285,33 @@ mod tests {
             assert!(!said.contains(theirs), "{theirs}");
         }
         assert!(doc["people"].is_null(), "off unless the owner turns it on");
+
+        // The site's counts go; why the last read failed does not.
+        assert!(doc["website"].is_null(), "not set up");
+        std::fs::write(
+            data.join("website.json"),
+            r#"{"schema": "creator-portal-website-read/v1", "last": {"state": "failed",
+                "last_try": "2026-12-14T12:00:00Z", "problem": "cannot reach /Users/example/private"}}"#,
+        )
+        .unwrap();
+        let mut site = cfg.clone();
+        site.website_account = Some("0000000000000000000000000000dead".into());
+        site.website_host = Some("site.example".into());
+        let doc = document(&site, &store, &data).unwrap();
+        let w = doc["website"]["30"].clone();
+        assert_eq!(
+            (
+                w["read"]["state"].as_str(),
+                w["days"].as_array().unwrap().len()
+            ),
+            (Some("failed"), 30)
+        );
+        assert!(
+            !doc["website"].to_string().contains("/Users/example")
+                && !doc.to_string().contains("0000000000000000000000000000dead"),
+            "{}",
+            doc["website"]
+        );
 
         // The scheduler's error text stays on this computer; its verdict goes.
         let state = dir.path().join("state.json");

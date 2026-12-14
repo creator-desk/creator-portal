@@ -207,6 +207,9 @@ pub struct SnapshotRun {
     /// A scheduled run's daily followers card, when it was due.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub followers: Option<crate::followers::Sent>,
+    /// The brand site's read, when it is set up and was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub website: Option<crate::website::Read>,
 }
 
 /// How old a watcher's counts log may be and still stand in for the
@@ -257,6 +260,16 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
             Err(e) => import_error = Some(e.to_string()),
         }
     }
+    // The site's visits, beside the platforms: one request, at most hourly.
+    let website = (crate::website::configured(cfg).is_some()
+        && (opts.only.is_empty() || opts.only.iter().any(|p| p == "website")))
+    .then(|| {
+        crate::website::read(cfg, store, opts.scheduled).unwrap_or_else(|e| crate::website::Read {
+            state: "failed".into(),
+            problem: Some(e.to_string()),
+            ..crate::website::last(&store.dir)
+        })
+    });
     let backup = store.daily_backup()?.map(|p| p.display().to_string());
     // Only unattended: a person at the screen sees the run's results.
     let (alert, followers) = if opts.scheduled {
@@ -265,6 +278,20 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         // refused.
         let mut news: Vec<PlatformResult> = out.clone();
         news.extend(out.iter().filter_map(|r| r.extra.as_deref().cloned()));
+        // The site, under the states the alerts know: a token to renew or a
+        // keychain to allow needs a person, as a platform's sign-in does.
+        if let Some(w) = &website {
+            let state = match w.state.as_str() {
+                "ok" => Some("ok"),
+                "token" => Some("signin"),
+                "allow" => Some("held"),
+                "failed" => Some("failed"),
+                _ => None,
+            };
+            if let Some(state) = state {
+                news.push(result("website", state, w.problem.clone()));
+            }
+        }
         (
             crate::alert::after_run(cfg, store, &hour, &news),
             crate::followers::after_run(cfg, store, &local),
@@ -281,6 +308,7 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         import_error,
         alert,
         followers,
+        website,
     })
 }
 

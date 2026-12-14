@@ -2,6 +2,7 @@
 // device bezel; numbers are LED read-outs, each with the time it was read;
 // other people's words are only ever text.
 
+import { websiteSection } from "../../core/website.js";
 import { h, append, reducedMotion } from "../../core/dom.js";
 import { api, forget, artUrl, PHONE } from "../../core/api.js";
 import { PLATFORMS, METRICS, SLOT_STATES, pname, pcolor, fmt, compact, count, isNum, isStale, DASH, ago, when, hourLabel, cap, plural, now, paceOf, paceOfAll } from "../../core/format.js";
@@ -795,6 +796,7 @@ function viewReception(main, route, gen) {
       if (gen !== seq) return;
       head.querySelector("p").textContent = `${historyNote(r)} Times in ${r.timezone}.`;
       drawReception(body, r);
+      websiteSection(body, days, () => gen === seq);
     })
     .catch((e) => gen === seq && fill(body, h("p", { class: "cp-warn" }, `Reception not read: ${e.message}`)));
 }

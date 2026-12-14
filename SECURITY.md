@@ -12,6 +12,8 @@
 | With `phone_messages`: your newest 10 direct-message threads, each with the other person's name, its time and its last message, as the hourly snapshot last read them. The next snapshot with it off deletes them, and so does `people forget <platform>` | `messages/<platform>.json` in the data directory |
 | Your Divoom level, points, missions and the running contest, as last read | `account/<platform>.json` in the data directory |
 | When the phone copy was last uploaded and why it was not; and how many comments waited on each platform when the Inbox was last read (numbers and times only) | `published.json` and `inbox-seen.json` in the data directory |
+| If you set up the Website section: the site's visits and page views per UTC day, in total and by page path, referring site and country (counts only), the Cloudflare account id and host they were read for, and when they were last read and why not. The phone copy carries the counts and when they were read, not the account id or why a read failed | `portal.db` and `website.json` in the data directory |
+| If you set up the Website section: a Cloudflare API token that can only read the one account's analytics | the Keychain, service `piekstra.creator-portal`, account `cloudflare-analytics` |
 | If you set up the phone copy: a Google sign-in for the `drive.file` permission, and the client it uses | a sealed vault of the portal's own, its key in the Keychain |
 | Backups of the store | `backups/` in the data directory (owner-only) |
 | Which platforms the alerts last told stopped and in which state, the alert command that told them, and the last attempt (its hour, platform names, whether it was sent and why not) | `alerts-told.json` in the data directory |
@@ -19,7 +21,9 @@
 | The scheduled job's log | `logs/` in the data directory |
 
 The data directory is `~/Library/Application Support/creator-portal` on
-macOS. The portal keeps no platform credential. Each platform's tool keeps
+macOS. The portal keeps no platform credential; the one token it reads
+itself is the Cloudflare analytics token above, sent only to
+`api.cloudflare.com`. Each platform's tool keeps
 its own sign-in, in its own keychain item or vault. The name set with
 `config set profile.<platform>` only says which of a tool's sign-ins to use.
 
@@ -71,7 +75,8 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   Drive: your designs, posts and plan, the counts each platform reported
   with their times, each platform's state, how many comments wait, and the
   art at 64 by 64 pixels, and your own Divoom level, missions and the
-  running contest. It holds no path or error text of your computer (a calendar
+  running contest, and with the Website section the site's counts per day,
+  page, referring site and country. It holds no path or error text of your computer (a calendar
   slot carries its state and reason, never the scheduler's error), and no
   id of anyone else. Unless you turn them on, it holds no comment and no
   name of a person who commented or follows you:

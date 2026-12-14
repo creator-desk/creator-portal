@@ -20,6 +20,8 @@ pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" 
 pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" }
 pk-cli-social = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" }
 # The phone copy: the Drive sign-in and the upload.
+pk-cli-secrets = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" }
+pk-cli-http = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" }
 pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0" }
 pk-cli-drive = { git = "https://github.com/piekstra/cli-common", tag = "v0.46.0", features = ["google"] }
 clap = { version = "4", features = ["derive", "env"] }

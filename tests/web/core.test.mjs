@@ -322,3 +322,16 @@ test("which platforms a total covers is said once, in the fixed order", () => {
   assert.equal(m.platformsNamed(f.PLATFORMS), "every platform");
   assert.equal(m.platformsNamed([]), "no platform");
 });
+
+test("the website's pages, sources and countries read as words", async () => {
+  const w = await core("website.js");
+  assert.equal(w.pageName({ key: "/d/example-lake/", design: "example-lake" }, { "example-lake": "Example Lake" }), "Example Lake");
+  assert.equal(w.pageName({ key: "/d/example-hill/", design: "example-hill" }), "example-hill");
+  assert.equal(w.pageName({ key: "/" }), "Home");
+  assert.equal(w.pageName({ key: "/about/" }), "/about/");
+  assert.equal(w.sourceName("instagram"), "Instagram");
+  assert.equal(w.sourceName("direct"), "Direct or not said");
+  assert.equal(w.sourceName("site"), "Within the site");
+  assert.equal(w.countryName(""), "Not said");
+  assert.equal(w.countryName("NL"), new Intl.DisplayNames(undefined, { type: "region" }).of("NL"));
+});
