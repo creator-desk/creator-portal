@@ -631,8 +631,20 @@ pub fn read_on(
         }
         Err(kept::Fault::Unusable(why)) => {
             let to = set_aside(data)?;
-            aside = Some(format!("{why} (set aside as {})", to.display()));
-            Kept::default()
+            let said = format!("{why} (set aside as {})", to.display());
+            // Written now: a run that then reads nothing (held for the
+            // day, busy) still leaves the reason for the card.
+            let k = Kept {
+                last: Read {
+                    state: "failed".into(),
+                    problem: Some(said.clone()),
+                    ..Read::default()
+                },
+                ..Kept::default()
+            };
+            keep(data, &k)?;
+            aside = Some(said);
+            k
         }
     };
     let before = k.last.clone();
@@ -786,6 +798,7 @@ pub fn read_on(
     let mut r = r;
     if let Some(a) = aside {
         r.problem = Some(match r.problem {
+            Some(p) if p.contains(&a) => p,
             Some(p) => format!("{a}; {p}"),
             None => a,
         });
@@ -1131,6 +1144,20 @@ mod tests {
             .collect();
         assert_eq!(aside.len(), 1, "the old copy is kept beside");
         assert!(r.problem.unwrap().contains("set aside"));
+        // Unusable again, on a day already read: the run reads nothing, and
+        // the card still says why.
+        std::fs::write(record(&dir), "not json").unwrap();
+        log_run(&dir, &run(&format!("{}T12:00:00Z", local_today()), Some(0))).unwrap();
+        let r = read_on(&cfg, &store, true, local_today()).unwrap();
+        assert_eq!(r.state, "missing");
+        let cfg = Config {
+            affiliate_program: Some("/bin/sh".into()),
+            ..cfg
+        };
+        std::fs::write(record(&dir), "not json").unwrap();
+        let r = read_on(&cfg, &store, true, local_today()).unwrap();
+        assert_eq!(r.state, "waiting");
+        assert!(last(&dir).problem.unwrap().contains("set aside"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

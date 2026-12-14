@@ -140,7 +140,9 @@ Setting it up: `creator-portal config set affiliate_profile <amz-assoc profile>`
 `affiliate_program` names another program than `amz-assoc` on `PATH`. The
 store keeps 366 days. Figures of another store id or currency replace what is
 stored. The phone copy carries only the totals for 7, 30 and 90 days, and
-when they were read.
+when they were read. An `affiliate.json` this build cannot use (a newer
+build's, or a damaged one) is set aside as `affiliate.json.unusable-<time>`
+and the card says so; the next read starts afresh.
 
 ## How it reads the platforms
 
