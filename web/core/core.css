@@ -100,6 +100,16 @@
   border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; padding: 0;
 }
 .cp-refresh { display: inline-flex; align-items: center; gap: 6px; }
+.cp-health { cursor: pointer; font: inherit; font-size: .88em; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); max-width: 220px; }
+.cp-health .cp-health-words { overflow: hidden; text-overflow: ellipsis; }
+.cp-health-dialog { width: min(860px, 94vw); }
+.cp-health-card h3 { margin: 16px 0 6px; font-size: 1em; }
+.cp-health-line .cp-state { white-space: normal; align-items: flex-start; }
+.cp-health-line .cp-state-dot { margin-top: .45em; }
+.cp-health-when { margin: 4px 0 0; font-size: .88em; }
+.cp-health-line { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.cp-health-list { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+.cp-health-list code { font-size: .92em; }
 .cp-refresh.cp-busy .icon { animation: cp-spin 1s linear infinite; }
 @keyframes cp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cp-refresh.cp-busy .icon { animation: none; } }

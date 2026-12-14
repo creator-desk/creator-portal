@@ -18,6 +18,7 @@
 | If you set up the phone copy: a Google sign-in for the `drive.file` permission, and the client it uses | a sealed vault of the portal's own, its key in the Keychain |
 | Backups of the store | `backups/` in the data directory (owner-only) |
 | Which platforms the alerts last told stopped and in which state, the alert command that told them, and the last attempt (its hour, platform names, whether it was sent and why not) | `alerts-told.json` in the data directory |
+| Which background-job incidents and stops the health alerts last told (job labels and the sources' own words), and the alert command that told them | `health-told.json` in the data directory |
 | The day the followers card was last sent, the followers command that sent it, and the last attempt (its day, outcome and why it was not sent) | `followers-sent.json` in the data directory |
 | The scheduled job's log | `logs/` in the data directory |
 
@@ -78,7 +79,7 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   art at 64 by 64 pixels, and your own Divoom level, missions and the
   running contest, with the Website section the site's counts per day,
   page, referring site and country, and with the Affiliate section the
-  Associates totals (clicks, items, earnings) for 7, 30 and 90 days. It holds no path or error text of your computer (a calendar
+  Associates totals (clicks, items, earnings) for 7, 30 and 90 days, and the Health line with the names of the jobs that need attention and of the open stops (a job's last label part, a stop's scope and source; not why it stopped). It holds no path or error text of your computer (a calendar
   slot carries its state and reason, never the scheduler's error), and no
   id of anyone else. Unless you turn them on, it holds no comment and no
   name of a person who commented or follows you:
@@ -143,7 +144,7 @@ Nothing is sent unless you set `alert_command` (README, "Alerts").
   to 300 characters of the platform tool's own message, which can hold an
   error's words, a path on this computer or the tool's profile names. A refusal of
   Divoom's reads beyond the posts, and their return, is news the same way,
-  named `divoom extra reads`. With `alert_blocks` on, the
+  named `divoom extra reads`. A health alert names each launchd job that turned red (its label, when it last ran and how often it runs) and each stop no other alert tells, with up to 300 characters of the source's own words and the command that clears it. With `alert_blocks` on, the
   same as Block Kit cards on its standard input, through a file in the
   data directory that is removed after the call. One left by a call that
   never returned is removed by the next card's call. Where it goes from there,

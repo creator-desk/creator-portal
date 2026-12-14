@@ -106,6 +106,11 @@ pub struct Config {
     /// beside the inbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher_log: Option<String>,
+    /// Other launchd jobs the Health card watches beside the portal's own:
+    /// each a label, how often it runs (or always on), and a file whose
+    /// change time says when it last ran (`health.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub health_jobs: Vec<HealthJob>,
     /// That watcher's state file (JSON with `stopped` and `last_ok`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watcher_state: Option<String>,
@@ -198,6 +203,73 @@ pub struct Config {
     pub phone_messages: bool,
 }
 
+/// A launchd job the Health card watches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealthJob {
+    pub label: String,
+    /// Minutes between its runs; none for a job kept running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_minutes: Option<u32>,
+    /// A file the job writes on each run: its change time is the last run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat: Option<String>,
+}
+
+impl HealthJob {
+    /// One `label=every[@heartbeat]` item of `config set health_jobs`:
+    /// `every` is minutes (`3m`), hours (`1h`) or `always`.
+    pub fn parse(item: &str) -> Result<Self, CliError> {
+        let bad = |why: &str| {
+            CliError::Usage(format!(
+                "health_jobs is label=every[@heartbeat file], separated by commas, every as 3m, 1h or always; {why}: {item}"
+            ))
+        };
+        let (label, rest) = item.split_once('=').ok_or_else(|| bad("no ="))?;
+        let label = label.trim();
+        let label_ok = !label.is_empty()
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        if !label_ok {
+            return Err(bad(
+                "a label is letters, digits, dots, dashes and underscores",
+            ));
+        }
+        let (every, heartbeat) = match rest.split_once('@') {
+            Some((e, h)) => (e.trim(), Some(h.trim()).filter(|h| !h.is_empty())),
+            None => (rest.trim(), None),
+        };
+        let every_minutes = match every {
+            "always" => None,
+            e => {
+                let (n, unit) = e.split_at(e.len().saturating_sub(1));
+                let n: u32 = n
+                    .parse()
+                    .map_err(|_| bad("not a number of minutes or hours"))?;
+                let minutes = match unit {
+                    "m" => n,
+                    "h" => n.saturating_mul(60),
+                    _ => return Err(bad("every ends in m or h, or is always")),
+                };
+                if !(1..=1440).contains(&minutes) {
+                    return Err(bad("every is 1 minute to 24 hours"));
+                }
+                Some(minutes)
+            }
+        };
+        if every_minutes.is_some() && heartbeat.is_none() {
+            return Err(bad(
+                "a job that runs on a schedule needs its @heartbeat file",
+            ));
+        }
+        Ok(HealthJob {
+            label: label.to_string(),
+            every_minutes,
+            heartbeat: heartbeat.map(String::from),
+        })
+    }
+}
+
 pub const DEFAULT_PORT: u16 = 8765;
 pub const DEFAULT_POST_LIMIT: u32 = 200;
 
@@ -207,7 +279,7 @@ pub const DEFAULT_POST_LIMIT: u32 = 200;
 pub const META_EVERY: u32 = 6;
 
 /// The keys `config set` takes.
-pub const KEYS: &str = "plan_dir, scheduler_state, website_account, website_host, affiliate_profile, affiliate_program, watcher_log, watcher_state, watcher_stats, watcher_platform, \
+pub const KEYS: &str = "plan_dir, scheduler_state, website_account, website_host, affiliate_profile, affiliate_program, watcher_log, watcher_state, watcher_stats, watcher_platform, health_jobs, \
                         port, post_limit, read_every, profile.<platform>, art, art_face, playlists, playlist_library, flow_tool, \
                         pixoo, phone_drive, alert_command, alert_blocks, \
                         followers_command, followers_blocks, followers_hour, \
@@ -372,6 +444,15 @@ impl Config {
             "affiliate_profile" => self.affiliate_profile = text(value),
             "affiliate_program" => self.affiliate_program = text(value),
             "watcher_state" => self.watcher_state = text(value),
+            "health_jobs" => {
+                let mut jobs: Vec<HealthJob> = Vec::new();
+                for item in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                    let job = HealthJob::parse(item)?;
+                    jobs.retain(|j| j.label != job.label);
+                    jobs.push(job);
+                }
+                self.health_jobs = jobs;
+            }
             "watcher_stats" => self.watcher_stats = text(value),
             "watcher_platform" => self.watcher_platform = text(value),
             "port" => {
