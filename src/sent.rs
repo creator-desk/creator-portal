@@ -75,15 +75,15 @@ impl SentLog {
     /// of day to compare is the design's only record on that platform taken;
     /// a record for another time is never another slot's evidence.
     pub fn find(&self, platform: &str, design: &str, at: Option<&str>) -> Option<&Sent> {
-        let timed = |t: &str| t.parse::<jiff::civil::DateTime>().is_ok();
-        let at = at.filter(|t| timed(t));
+        let timed = |t: &str| minute(t).is_some();
+        let at = at.and_then(minute);
         let mine = || {
             self.posts
                 .iter()
                 .filter(move |s| s.platform == platform && s.design == design)
         };
         if let Some(t) = at {
-            if let Some(s) = mine().find(|s| s.at.as_deref() == Some(t)) {
+            if let Some(s) = mine().find(|s| s.at.as_deref().and_then(minute) == Some(t)) {
                 return Some(s);
             }
         }
@@ -132,6 +132,17 @@ pub fn load(path: &Path) -> Result<SentLog, CliError> {
     let v: Value = serde_json::from_str(&text)
         .map_err(|e| CliError::Other(format!("{} is not JSON: {e}", path.display())))?;
     Ok(parse(&v))
+}
+
+/// A planned local time to the minute, however it is written: with or
+/// without seconds, or an offset after it.
+fn minute(t: &str) -> Option<jiff::civil::DateTime> {
+    let dt = t
+        .parse::<jiff::civil::DateTime>()
+        .ok()
+        .or_else(|| t.get(..19)?.parse().ok())
+        .or_else(|| t.get(..16)?.parse().ok())?;
+    dt.with().second(0).subsec_nanosecond(0).build().ok()
 }
 
 /// A time the scheduler writes, with or without its offset.
@@ -289,6 +300,23 @@ mod tests {
                 .is_some(),
             "a slot with no time of day takes the only one"
         );
+        assert!(
+            log.find("tiktok", "example-lake", Some("2026-12-12T13:00:00"))
+                .is_some(),
+            "the same minute, written with seconds"
+        );
+        let secs = parse(
+            &serde_json::json!({"posts": {"tiktok/example-lake": {"state": "sent",
+            "at": "2026-12-12T13:00:00-05:00"}}}),
+        );
+        assert!(
+            secs.find("tiktok", "example-lake", Some("2026-12-12T13:00"))
+                .is_some(),
+            "with an offset"
+        );
+        assert!(secs
+            .find("tiktok", "example-lake", Some("2026-12-12T13:01"))
+            .is_none());
         assert!(log.find("tiktok", "example-hill", None).is_none());
         assert_eq!(
             log.find("instagram", "example-twice", Some("2026-12-13T09:00"))
