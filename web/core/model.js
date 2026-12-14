@@ -40,6 +40,34 @@ export function latest(values) {
   return null;
 }
 
+/** The sum of each line's newest stored value, and the oldest of their hours; null when no line has one. */
+export function latestTotal(ls, hours) {
+  let total = null;
+  let at = null;
+  for (const l of ls || []) {
+    const x = latest(l.values);
+    if (!x) continue;
+    total = (total ?? 0) + x.value;
+    const hr = hours[x.index];
+    if (!at || hr < at) at = hr;
+  }
+  return { total, at };
+}
+
+/** The sum of every platform's line at each hour, a gap wherever one of them has none. */
+export function sumLine(ls) {
+  const withData = (ls || []).filter((l) => l.values.some(isNum));
+  if (!withData.length) return null;
+  const n = withData[0].values.length;
+  return Array.from({ length: n }, (_, i) => (withData.every((l) => isNum(l.values[i])) ? withData.reduce((a, l) => a + l.values[i], 0) : null));
+}
+
+/** The platforms among some lines that have a stored value, in the fixed platform order. */
+export const platformsWithData = (ls) => PLATFORMS.filter((p) => (ls || []).some((l) => l.key === p && (l.values || []).some(isNum)));
+
+/** Which platforms a total covers, in words, in the fixed platform order: "every platform" when it is all of them, else their names; "no platform" for none. */
+export const platformsNamed = (keys) => (!keys.length ? "no platform" : keys.length >= PLATFORMS.length ? "every platform" : PLATFORMS.filter((p) => keys.includes(p)).map(pname).join(", "));
+
 /** The first stored value of a line and its index, or null. */
 export function earliest(values) {
   for (let i = 0; i < (values?.length ?? 0); i++) if (isNum(values[i])) return { value: values[i], index: i };
