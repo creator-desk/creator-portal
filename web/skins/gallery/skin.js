@@ -184,9 +184,9 @@ export function mount(root, ctx) {
     });
   }
 
-  // The strip: a table of the platforms that have been read, one row each and
-  // one column per count, so each count lines up with the same count on every
-  // other platform; the total of all of them last. The others follow with
+  // The strip: a table of the platforms that have been read, one row each,
+  // most views first, and one column per count, so each count lines up with
+  // the same count on every other platform; the total of all of them last. The others follow with
   // their state and when they start.
   function drawStrip() {
     const my = m;
@@ -216,6 +216,13 @@ export function mount(root, ctx) {
 
   const STRIP_COUNTS = ["views", "likes", "comments"];
 
+  /** The strip's rows, most views first; a platform reporting none after those that do, in their own order. */
+  const byViews = (rows) =>
+    rows
+      .map((r, i) => ({ r, i, v: newestTotal(r.posts, "views").total }))
+      .sort((a, b) => (isNum(b.v) ? b.v : -1) - (isNum(a.v) ? a.v : -1) || a.i - b.i)
+      .map((x) => x.r);
+
   /** The strip's table: names and blank counts at once, the counts when reception answers. */
   function stripGrid(live, my) {
     const td = (cls, ...kids) => h("td", { class: cls }, ...kids);
@@ -226,8 +233,10 @@ export function mount(root, ctx) {
       const tr = h("tr", { class: key === "all" ? "g-ptable-total" : "" }, nameCell(label, mark, badge, read()), ...cells, td("g-ptable-read", read()));
       return { key, tr, cells, posts };
     };
-    const rows = live.map((p) =>
-      rowFor(p.platform, pname(p.platform), dot(p.platform), p.state === "ok" ? null : stateBadge(p.state, p.detail), m.posts.filter((x) => x.platform === p.platform)),
+    const rows = byViews(
+      live.map((p) =>
+        rowFor(p.platform, pname(p.platform), dot(p.platform), p.state === "ok" ? null : stateBadge(p.state, p.detail), m.posts.filter((x) => x.platform === p.platform)),
+      ),
     );
     const total = live.length > 1 ? rowFor("all", "All platforms", null, null, m.posts.filter((x) => live.some((p) => p.platform === x.platform))) : null;
     const head = h("tr", {}, h("th", { scope: "col", class: "g-ptable-name" }, h("span", { class: "cp-sr" }, "Platform")), ...[...STRIP_COUNTS, "followers"].map((c) => h("th", { scope: "col", class: "g-ptable-n" }, cap(c))), h("th", { scope: "col", class: "g-ptable-read" }, "Read"));
