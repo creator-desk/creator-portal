@@ -85,7 +85,7 @@ Nothing is uploaded unless you set it up (README, "On your phone").
     the next hourly upload. Turning one off leaves it out of the next upload.
 - **What the sign-in can reach.** `drive.file`: the files this app made.
   Not the rest of your Drive.
-- **The page** at `piekstra.github.io/creator-portal/` is fixed files built
+- **The page** at `creator-desk.github.io/creator-portal/` is fixed files built
   from this public repository, with no data, no third-party script, and a
   Content-Security-Policy that lets it contact only itself and
   `www.googleapis.com`. The policy is in the page, since Pages sets no
@@ -98,7 +98,7 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   files, so that it opens with no connection. It answers only for those
   addresses, from the network first. Google's sign-in, the Drive copy and
   every other address pass it by, and nothing they send is stored.
-- Other pages at `piekstra.github.io` share the page's storage and its kept
+- Other pages at `creator-desk.github.io` share the page's storage and its kept
   files, so publish nothing there that you do not trust.
 - **The hourly upload** raises no Keychain dialog: where it would need one,
   it stops.

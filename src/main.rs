@@ -39,7 +39,7 @@ use config::{Config, LedgerCfg};
 use store::Store;
 
 const BIN: &str = "creator-portal";
-const REPO: &str = "piekstra/creator-portal";
+const REPO: &str = "creator-desk/creator-portal";
 
 /// A local web portal for a creator's posts, comments and followers across
 /// Divoom, Instagram, Facebook, Threads, TikTok and YouTube, read through

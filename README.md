@@ -66,10 +66,10 @@ piekstra CLI family ([cli-common DESIGN.md §1.8](https://github.com/piekstra/cl
 
 | Platform | Tool | Command prefix |
 |---|---|---|
-| divoom | `pixoo` ([divoom-64-cli](https://github.com/piekstra/divoom-64-cli)) | `pixoo community` |
-| instagram, facebook, threads | `meta` ([meta-cli](https://github.com/piekstra/meta-cli)) | `meta --platform <name>` |
-| tiktok | `tiktok` ([tiktok-cli](https://github.com/piekstra/tiktok-cli)) | |
-| youtube | `youtube` ([youtube-cli](https://github.com/piekstra/youtube-cli)) | |
+| divoom | `pixoo` ([divoom-64-cli](https://github.com/creator-desk/divoom-64-cli)) | `pixoo community` |
+| instagram, facebook, threads | `meta` ([meta-cli](https://github.com/creator-desk/meta-cli)) | `meta --platform <name>` |
+| tiktok | `tiktok` ([tiktok-cli](https://github.com/creator-desk/tiktok-cli)) | |
+| youtube | `youtube` ([youtube-cli](https://github.com/creator-desk/youtube-cli)) | |
 
 The portal asks each tool `info --json` first. A tool that does not
 declare `social/v1` is shown as unavailable rather than guessed at. One
@@ -384,7 +384,7 @@ computer is open to the network for it:
 
 - Once an hour, at minute 12, `creator-portal publish` puts the copy in one
   file in your own Google Drive, in place of the last one.
-- <https://piekstra.github.io/creator-portal/> holds the portal's page and
+- <https://creator-desk.github.io/creator-portal/> holds the portal's page and
   no data. You sign in there with the same Google account, and the page
   reads that file from your Drive.
 
@@ -421,6 +421,17 @@ connection, since the copy is in your Drive. On a connection that is up but
 reaches nothing, such as public Wi-Fi before its own sign-in page, Sign in
 still leaves for Google and ends on the browser's error page.
 
+### Moving the page to another address
+
+The page names no address of its own: the manifest, the kept files and the
+sign-in all work from wherever it is served. When it moves (a new owner of
+the repository, a fork), the web client in step 3 below needs the new
+JavaScript origin and redirect URI, and the consent screen's branding the
+new home page, privacy policy and authorized domain. The copy in Drive stays
+readable, since the client is the same. A phone keeps a sign-in and a home
+screen app per address, so add the page again from the new address and sign
+in once.
+
 ### Setting it up
 
 Once, at the screen, signed in to the Google account whose Drive is to
@@ -433,9 +444,9 @@ hold the copy. A fork uses its own Pages address in place of this one.
 2. **Its consent screen**, in the [Google Auth Platform](https://console.cloud.google.com/auth/overview):
    - *Get started:* the app's name ("Creator portal"), your address, and
      the audience **External**.
-   - *Branding:* the home page `https://piekstra.github.io/creator-portal/`,
-     the privacy policy `https://piekstra.github.io/creator-portal/privacy.html`
-     and the authorized domain `piekstra.github.io`. No logo: a logo must be
+   - *Branding:* the home page `https://creator-desk.github.io/creator-portal/`,
+     the privacy policy `https://creator-desk.github.io/creator-portal/privacy.html`
+     and the authorized domain `creator-desk.github.io`. No logo: a logo must be
      verified by Google.
    - *Data access:* add the scope `https://www.googleapis.com/auth/drive.file`.
    - *Audience:* **Publish app**, so that it is in production. While an app
@@ -443,8 +454,8 @@ hold the copy. A fork uses its own Pages address in place of this one.
 3. **Two clients**, in [Clients](https://console.cloud.google.com/auth/clients):
    - Type **Desktop app**, named "Creator portal Mac". Download its JSON file.
    - Type **Web application**, named "Creator portal phone", with the
-     JavaScript origin `https://piekstra.github.io` and the redirect URI
-     `https://piekstra.github.io/creator-portal/`, the last slash included.
+     JavaScript origin `https://creator-desk.github.io` and the redirect URI
+     `https://creator-desk.github.io/creator-portal/`, the last slash included.
      Copy its client ID. Its secret is not used.
 4. **Your computer.**
 
