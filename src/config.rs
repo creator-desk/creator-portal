@@ -242,15 +242,14 @@ impl HealthJob {
         let every_minutes = match every {
             "always" => None,
             e => {
-                let (n, unit) = e.split_at(e.len().saturating_sub(1));
-                let n: u32 = n
-                    .parse()
-                    .map_err(|_| bad("not a number of minutes or hours"))?;
-                let minutes = match unit {
-                    "m" => n,
-                    "h" => n.saturating_mul(60),
-                    _ => return Err(bad("every ends in m or h, or is always")),
+                let minutes = if let Some(n) = e.strip_suffix('m') {
+                    n.parse::<u32>().ok()
+                } else if let Some(n) = e.strip_suffix('h') {
+                    n.parse::<u32>().ok().map(|h| h.saturating_mul(60))
+                } else {
+                    return Err(bad("every ends in m or h, or is always"));
                 };
+                let minutes = minutes.ok_or_else(|| bad("not a number of minutes or hours"))?;
                 if !(1..=1440).contains(&minutes) {
                     return Err(bad("every is 1 minute to 24 hours"));
                 }

@@ -1186,7 +1186,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 let rows: Vec<Value> = h
                     .jobs
                     .iter()
-                    .map(|j| json!({"job": j.name, "state": j.state, "detail": j.detail}))
+                    .map(|j| {
+                        json!({"name": j.name, "label": j.label, "state": j.state,
+                               "last_run": j.last_run, "last_exit": j.last_exit, "detail": j.detail})
+                    })
                     .collect();
                 output::table(&rows);
                 for s in &h.stops {

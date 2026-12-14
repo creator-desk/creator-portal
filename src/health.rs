@@ -40,6 +40,9 @@ const TOLD_FILE: &str = "health-told.json";
 const TOLD_SCHEMA: &str = "creator-portal-health-told/v1";
 /// Each probe's limit: launchctl and ps answer in milliseconds.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The least a scheduled run may last before it counts as stuck: a pass
+/// that uploads a video takes minutes.
+const STUCK_FLOOR_SECS: i64 = 3600;
 /// The most of a source's own words a stop or an alert quotes.
 const WHY_CHARS: usize = 300;
 
@@ -225,7 +228,7 @@ pub fn parse_etime(s: &str) -> Option<u64> {
     Some(((days * 24 + h) * 60 + m) * 60 + sec)
 }
 
-/// `sysctl -n kern.waketime`: `{ sec = 1797285000, usec = 12 } Mon ...`.
+/// `sysctl -n kern.waketime`: `{ sec = <seconds>, usec = <micros> } <date>`.
 pub fn parse_kern_time(text: &str) -> Option<Timestamp> {
     let sec: i64 = text
         .split("sec = ")
@@ -338,7 +341,7 @@ fn one(job: &Job, l: &Launchd, now: Timestamp) -> JobHealth {
     };
     let set = |h: &mut JobHealth, state: &str, detail: String| {
         h.state = state.into();
-        h.bad = matches!(state, "overdue" | "down" | "unloaded");
+        h.bad = matches!(state, "overdue" | "stuck" | "down" | "unloaded");
         h.detail = detail;
     };
     let Some(&(pid, status)) = l.loaded.get(&job.label) else {
@@ -381,7 +384,22 @@ fn one(job: &Job, l: &Launchd, now: Timestamp) -> JobHealth {
     let last = job.heartbeat.as_deref().and_then(modified);
     h.last_run = last.map(store::stamp);
     if pid.is_some() {
-        set(&mut h, "running", "running now".into());
+        // A run that outlasts twice its interval, and an hour, is stuck:
+        // launchd starts no other while it lives.
+        let limit = (i64::from(every) * 120).max(STUCK_FLOOR_SECS);
+        match started {
+            Some(t) if now.duration_since(t).as_secs() > limit => set(
+                &mut h,
+                "stuck",
+                format!(
+                    "running since {}, {}; it runs {}",
+                    local_time(t),
+                    ago(now.duration_since(t).as_secs()),
+                    every_words(every)
+                ),
+            ),
+            _ => set(&mut h, "running", "running now".into()),
+        }
         return h;
     }
     let pace = every_words(every);
@@ -429,46 +447,31 @@ fn clip(s: &str) -> String {
     }
 }
 
-/// The scheduler's `stopped` map, by scope.
+/// The scope of the scheduler's own alerts in its state file: while it
+/// is stopped, the scheduler can tell nothing, so these alerts tell it.
+const SCHEDULER_ALERTS_SCOPE: &str = "notify";
+
+/// The scheduler's open stops, through its state file's reader.
 fn scheduler_stops(cfg: &Config, problems: &mut Vec<String>) -> Vec<Stop> {
-    let Some(path) = config::path(&cfg.scheduler_state) else {
+    let Some(path) = config::path(&cfg.scheduler_state).filter(|p| p.exists()) else {
         return vec![];
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+    let log = match crate::sent::load(&path) {
+        Ok(l) => l,
         Err(e) => {
-            problems.push(format!("{}: {e}", path.display()));
+            problems.push(e.to_string());
             return vec![];
         }
     };
-    let v: Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(e) => {
-            problems.push(format!("{} is not JSON: {e}", path.display()));
-            return vec![];
-        }
-    };
-    let Some(map) = v["stopped"].as_object() else {
-        return vec![];
-    };
-    let mut scopes: Vec<(&String, &Value)> = map.iter().collect();
-    scopes.sort_by(|a, b| a.0.cmp(b.0));
-    scopes
+    log.stopped
         .into_iter()
-        .map(|(scope, why)| {
-            let why = why.as_str().map_or_else(|| why.to_string(), String::from);
-            // Its own stops reach Slack through its notifier, unless the
-            // notifier is what stopped.
-            let own = scope != "notify";
-            Stop {
-                key: format!("scheduler:{scope}"),
-                source: "scheduler".into(),
-                what: scope.clone(),
-                remedy: Some(format!("post.py clear {scope}")),
-                why: clip(&why),
-                told_by: own.then(|| "the scheduler's own alert".into()),
-            }
+        .map(|(scope, why)| Stop {
+            key: format!("scheduler:{scope}"),
+            source: "scheduler".into(),
+            told_by: (scope != SCHEDULER_ALERTS_SCOPE).then(|| "the scheduler's own alert".into()),
+            what: scope,
+            why: clip(&why),
+            remedy: None,
         })
         .collect()
 }
@@ -558,7 +561,7 @@ pub fn check_with(
             source: "watcher".into(),
             what: "community watcher".into(),
             why: clip(&why),
-            remedy: Some("watch.py --clear".into()),
+            remedy: None,
             told_by: Some("the watcher's own alert".into()),
         });
     }
@@ -599,6 +602,7 @@ fn source_words(source: &str) -> &str {
 fn state_words(state: &str) -> &str {
     match state {
         "overdue" => "overdue",
+        "stuck" => "stuck",
         "down" => "not running",
         "unloaded" => "not loaded",
         s => s,
@@ -736,7 +740,18 @@ pub fn after_run(cfg: &Config, store: &Store) -> Option<Sent> {
     if cfg.alert_command.is_empty() {
         return None;
     }
-    let _lock = FileLock::acquire(&store.dir, "health", Duration::ZERO).ok()??;
+    let _lock = match FileLock::acquire(&store.dir, "health", Duration::ZERO) {
+        Ok(Some(l)) => l,
+        // Another run is telling.
+        Ok(None) => return None,
+        Err(e) => {
+            return Some(Sent {
+                events: vec![],
+                sent: false,
+                error: Some(format!("the health lock: {e}")),
+            })
+        }
+    };
     let h = check(cfg, store);
     tell(cfg, store, &h)
 }
@@ -756,7 +771,18 @@ fn tell(cfg: &Config, store: &Store, h: &Health) -> Option<Sent> {
         told.told.clear();
     }
     let now = incidents(h);
-    let events = news(&told.told, &now);
+    let mut events = news(&told.told, &now);
+    // A check that could not see everything ends nothing: an incident it
+    // could not judge is still open as far as anyone knows.
+    let unsure = !h.problems.is_empty();
+    events.retain(|e| {
+        !e.cleared
+            || (!unsure
+                && !h
+                    .jobs
+                    .iter()
+                    .any(|j| format!("job:{}", j.label) == e.key && j.state == "unknown"))
+    });
     if events.is_empty() {
         return fault.map(|f| Sent {
             events,
@@ -852,8 +878,8 @@ mod tests {
         assert_eq!(ps[&99], 7);
         assert_eq!(parse_etime("bad"), None);
 
-        let t = parse_kern_time("{ sec = 1797285000, usec = 123456 } Mon Dec 14 16:30:00 2026\n");
-        assert_eq!(t, Some(Timestamp::from_second(1797285000).unwrap()));
+        let t = parse_kern_time("{ sec = 999999999, usec = 123456 } Mon Dec 14 16:30:00 2026\n");
+        assert_eq!(t, Some(Timestamp::from_second(999999999).unwrap()));
         assert_eq!(parse_kern_time("{ sec = 0, usec = 0 }"), None);
         assert_eq!(parse_kern_time("nonsense"), None);
     }
@@ -877,6 +903,8 @@ mod tests {
             "com.example.x=0m@/a",
             "com.example.x=25h@/a",
             "bad label=3m@/a",
+            "com.example.x=3é@/a",
+            "com.example.x=é@/a",
         ] {
             assert!(c.set("health_jobs", bad).is_err(), "{bad}");
         }
@@ -956,6 +984,11 @@ mod tests {
             job("com.example.dead", None, None),
             job("com.example.gone", Some(5), Some(beat(d.path(), "gone", 1))),
             job("com.example.blind", Some(5), None),
+            job(
+                "com.example.hung",
+                Some(5),
+                Some(beat(d.path(), "hung", 130)),
+            ),
         ];
         let l = launchd(
             &[
@@ -967,8 +1000,9 @@ mod tests {
                 ("com.example.daemon", Some(8), 0),
                 ("com.example.dead", None, -9),
                 ("com.example.blind", None, 0),
+                ("com.example.hung", Some(9), 0),
             ],
-            &[(8, 3600)],
+            &[(8, 3600), (9, 7800)],
             // Awake again 20 minutes ago, after the night.
             Some(mins(20)),
         );
@@ -990,6 +1024,7 @@ mod tests {
                 ("dead", "down", true),
                 ("gone", "unloaded", true),
                 ("blind", "unknown", false),
+                ("hung", "stuck", true),
             ]
         );
         assert!(
@@ -1001,7 +1036,11 @@ mod tests {
         assert!(h.jobs[6].detail.contains("signal 9"));
         assert!(h.jobs[5].up_since.is_some());
         assert!(!h.ok);
-        assert_eq!(h.line, "late overdue, dead not running, gone not loaded");
+        assert_eq!(
+            h.line,
+            "late overdue, dead not running, gone not loaded, hung stuck"
+        );
+        assert!(h.jobs[9].detail.contains("2 h"), "{}", h.jobs[9].detail);
 
         // Without a wake to count from, the night is overdue, and a job
         // with no heartbeat cannot be judged.
@@ -1045,13 +1084,16 @@ mod tests {
             "its own notifier is what stopped"
         );
         assert!(h.stops[1].told_by.is_some());
-        assert_eq!(h.stops[1].remedy.as_deref(), Some("post.py clear threads"));
+        assert_eq!(h.stops[1].why, "the app is blocked");
         assert_eq!(h.line, "All jobs running; 3 open stops");
 
         // Only the stop no other alert tells is an incident here.
         let inc = incidents(&h);
         assert_eq!(inc.keys().collect::<Vec<_>>(), ["scheduler:notify"]);
-        assert!(inc["scheduler:notify"].contains("`post.py clear notify`"));
+        assert_eq!(
+            inc["scheduler:notify"],
+            "notify stopped: Slack refused the token"
+        );
 
         std::fs::write(&sched, r#"{"stopped": {}}"#).unwrap();
         std::fs::write(&watch, r#"{"stopped": null}"#).unwrap();
@@ -1123,6 +1165,13 @@ mod tests {
         assert!(s.sent, "{:?}", s.error);
         assert_eq!(sent(), 2);
         assert!(run(&down).is_none(), "told once");
+        assert_eq!(sent(), 2);
+        // A check that could not ask launchd ends nothing.
+        let blind = Launchd {
+            problems: vec!["/bin/launchctl gave no answer in 5 s".into()],
+            ..Launchd::default()
+        };
+        assert!(run(&blind).is_none(), "not a recovery");
         assert_eq!(sent(), 2);
         let s = run(&up).unwrap();
         assert!(s.sent && s.events[0].cleared);

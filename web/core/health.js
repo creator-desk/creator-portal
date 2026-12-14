@@ -12,6 +12,7 @@ const JOB_STATES = {
   ok: ["Healthy", "good"],
   running: ["Running now", "good"],
   overdue: ["Overdue", "critical"],
+  stuck: ["Stuck", "critical"],
   down: ["Not running", "critical"],
   unloaded: ["Not loaded", "critical"],
   exit: ["Last run failed", "warning"],
@@ -26,11 +27,19 @@ const SOURCES = {
   affiliate: "Affiliate read",
 };
 
+/** How often the Mac's pill checks again. */
+const REREAD_MS = 5 * 60e3;
+
 const badge = (label, tone) => h("span", { class: `cp-state cp-tone-${tone}` }, h("span", { class: "cp-state-dot", "aria-hidden": "true" }), label);
 
+/** Past this, a phone copy's health is an old reading: two uploads missed and more. */
+export const PHONE_STALE_MS = 150 * 60e3;
+
 /** The pill's tone and short words for a health answer (the API's or the phone copy's). */
-export function summary(v) {
+export function summary(v, now = Date.now()) {
   if (!v) return { tone: "neutral", words: "Health unknown" };
+  // An old copy says nothing of now: the upload itself may have stopped.
+  if (PHONE && now - Date.parse(v.checked_at) > PHONE_STALE_MS) return { tone: "neutral", words: `Health as of ${when(v.checked_at)}`, stale: true };
   if (v.ok) return { tone: "good", words: "Jobs healthy" };
   const red = PHONE ? (v.jobs || []).length : (v.jobs || []).filter((j) => j.bad).length;
   const stops = (v.stops || []).length;
@@ -45,7 +54,8 @@ const exitWords = (c) => (c == null ? "—" : c < 0 ? `signal ${-c}` : String(c)
 /** The card's body for /api/health's answer. */
 export function healthCard(v) {
   const body = h("div", { class: "cp-health-card" });
-  body.append(h("p", { class: "cp-health-line" }, badge(v.line, summary(v).tone)), h("p", { class: "cp-muted cp-health-when" }, `Checked ${when(v.checked_at)}`));
+  const s = summary(v);
+  body.append(h("p", { class: "cp-health-line" }, badge(v.line, s.stale ? "neutral" : s.tone)), h("p", { class: "cp-muted cp-health-when" }, `Checked ${when(v.checked_at)}${s.stale ? ": an old reading; the upload may have stopped" : ""}`));
   if (PHONE) {
     if (v.jobs?.length) body.append(h("h3", {}, "Jobs"), h("ul", { class: "cp-health-list" }, v.jobs.map((j) => h("li", {}, j))));
     if (v.stops?.length) body.append(h("h3", {}, "Open stops"), h("ul", { class: "cp-health-list" }, v.stops.map((s) => h("li", {}, s))));
@@ -107,9 +117,21 @@ export function healthPill() {
         return null;
       });
   read();
+  // The Mac's pill reads again every few minutes while it is on the page;
+  // the phone's copy changes only with the page.
+  if (!PHONE) {
+    const timer = setInterval(() => (pill.isConnected ? read() : clearInterval(timer)), REREAD_MS);
+  }
+  let opening = false;
   pill.addEventListener("click", async () => {
-    const v = PHONE ? last : await read();
-    dialog({ title: "Health", body: v ? healthCard(v) : h("p", {}, "The jobs could not be checked."), cls: "cp-health-dialog" });
+    if (opening) return;
+    opening = true;
+    try {
+      const v = PHONE ? last : await read();
+      dialog({ title: "Health", body: v ? healthCard(v) : h("p", {}, "The jobs could not be checked."), cls: "cp-health-dialog" });
+    } finally {
+      opening = false;
+    }
   });
   return pill;
 }

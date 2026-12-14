@@ -67,6 +67,10 @@ pub struct SentLog {
     /// The plan's time zone, for a record time written as an instant (with
     /// an offset or `Z`); without it such a time matches no slot.
     pub tz: Option<jiff::tz::TimeZone>,
+    /// The scheduler's open stops (its `stopped` map), by scope: each
+    /// waits for a person to clear it. The scope `notify` is its own
+    /// alerts, which then cannot say anything.
+    pub stopped: Vec<(String, String)>,
 }
 
 /// Hours after which the scheduler's records are said to be old.
@@ -190,9 +194,23 @@ pub fn parse(v: &Value) -> SentLog {
         };
     };
     let updated_at = text(top, "updated_at");
+    let mut stopped: Vec<(String, String)> = top
+        .get("stopped")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(scope, why)| {
+                    let why = why.as_str().map_or_else(|| why.to_string(), String::from);
+                    (scope.clone(), why)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    stopped.sort();
     let Some(map) = top.get("posts").and_then(Value::as_object) else {
         return SentLog {
             updated_at,
+            stopped,
             warnings: vec![
                 "the scheduler's state file has no `posts` map; none of its records are read"
                     .into(),
@@ -249,6 +267,7 @@ pub fn parse(v: &Value) -> SentLog {
         updated_at,
         warnings,
         tz: None,
+        stopped,
     }
 }
 
