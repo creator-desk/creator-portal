@@ -167,8 +167,8 @@ fn key_reads_quietly(
 #[derive(Debug, Clone, Serialize)]
 pub struct PlatformResult {
     pub platform: String,
-    /// `ok`, `skipped` (this hour is already stored, or a scheduled run that
-    /// is not this platform's turn), `held`, `blocked` (the platform has
+    /// `ok`, `skipped` (this hour is already stored, or a platform read
+    /// every few hours that is not due, unless the run names it), `held`, `blocked` (the platform has
     /// blocked the app), `signin`, `missing`, `unavailable`, `busy`,
     /// `timeout`, `failed`, `profile` (its tool wants another `--profile`),
     /// `account` (the profile is not the account stored; nothing was kept).
@@ -183,6 +183,10 @@ pub struct PlatformResult {
     pub posts: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// A platform skipped because it is not its turn: the hour of its
+    /// next read (`YYYY-MM-DDTHH:00:00Z`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<String>,
     /// How the reads beyond the posts ended, as the alerts read it
     /// (`extra.rs`); the document has it in `warnings`.
     #[serde(skip)]
@@ -361,6 +365,7 @@ pub(crate) fn result(platform: &str, state: &str, detail: Option<String>) -> Pla
         cli_version: None,
         posts: None,
         warnings: Vec::new(),
+        next_at: None,
         extra: None,
     }
 }
@@ -391,21 +396,31 @@ fn one(
     };
 
     // Whether this run leaves the platform alone: its hour is stored, or a
-    // platform read every few hours is not due in a scheduled run (counted
-    // from the last hour its tool was called, by any run). Asked again once
-    // the lock is held, since another run may have called it meanwhile.
+    // platform read every few hours is not due (counted from the last hour
+    // its tool was called, by any run). The pace holds for every run, the
+    // page's Refresh included: Meta has blocked an app after a day of
+    // hourly reads. Only a run that names the platform (`--platform`)
+    // reads it before its turn. Asked again once the lock is held, since
+    // another run may have called it meanwhile.
+    let named = opts.only.contains(&p.name);
     let not_due = |store: &Store| -> Result<Option<PlatformResult>, CliError> {
         if !opts.again && store.hour_done(&p.name, hour)? {
             let why = "this hour is already stored".to_string();
             return Ok(Some(result(&p.name, "skipped", Some(why))));
         }
         let every = cfg.every(p);
-        if opts.scheduled && every > 1 {
+        if !named && every > 1 {
             let last = store.last_call_hour(&p.name)?;
             if let Some(next) = last.and_then(|h| later(&h, every)) {
                 if next.as_str() > hour {
-                    let why = format!("read every {every} hours; next at {next}");
-                    return Ok(Some(result(&p.name, "skipped", Some(why))));
+                    let why = format!(
+                        "read every {every} hours; next at {next} (`snapshot --platform {}` reads it now)",
+                        p.name
+                    );
+                    return Ok(Some(PlatformResult {
+                        next_at: Some(next),
+                        ..result(&p.name, "skipped", Some(why))
+                    }));
                 }
             }
         }
@@ -563,6 +578,7 @@ fn one(
                 cli_version: cli.version.clone(),
                 posts: Some(posts.len()),
                 warnings,
+                next_at: None,
                 extra: None,
             }
         }
@@ -755,7 +771,10 @@ esac"#
         assert_eq!(states[0].0, "skipped");
         assert_eq!(
             states[0].1,
-            format!("read every 6 hours; next at {}", ago(-3))
+            format!(
+                "read every 6 hours; next at {} (`snapshot --platform youtube` reads it now)",
+                ago(-3)
+            )
         );
         assert_eq!(states[1].0, "ok", "an hourly platform is read as before");
         // Its numbers are not stale while it waits its turn.
@@ -787,7 +806,31 @@ esac"#
         }
         assert_eq!(store.last_call_hour("youtube").unwrap(), Some(ago(6)));
 
-        // A run at the screen reads it whenever asked.
+        // The page's Refresh (unscheduled, every platform, again) waits
+        // its turn too.
+        let mut store = store_after("refresh", 1).0;
+        let opts = Options {
+            scheduled: false,
+            again: true,
+            only: vec![],
+        };
+        let r = run(&cfg, &mut store, &opts).unwrap();
+        assert_eq!(
+            r.platforms[0].state, "skipped",
+            "{:?}",
+            r.platforms[0].detail
+        );
+        assert_eq!(
+            r.platforms[0].next_at,
+            Some(ago(-5)),
+            "the page reads its turn here"
+        );
+        assert_eq!(
+            r.platforms[1].state, "ok",
+            "an hourly platform is read as before"
+        );
+
+        // A run that names the platform reads it whenever asked.
         let mut store = store_after("at-the-screen", 1).0;
         let opts = Options {
             scheduled: false,
