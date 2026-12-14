@@ -52,9 +52,7 @@ install:
 	$(CARGO) install --path . --locked --force
 	@$(SIGN)
 	@# A running server agent keeps the old binary until it restarts.
-	@if launchctl print gui/$$(id -u)/com.piekstra.creator-portal.serve >/dev/null 2>&1; then \
-		launchctl kickstart -k gui/$$(id -u)/com.piekstra.creator-portal.serve \
-		&& echo "restarted the server agent on the new binary"; fi
+	@"$(SIGN_TARGET)" serve agent restart
 
 dev: SIGN_TARGET = target/debug/$(BIN)
 dev:
@@ -80,7 +78,7 @@ smoke: build
 	@for c in serve snapshot status designs posts history reception calendar inbox reply link release \
 		backup "schedule install" "schedule remove" "schedule status" "config show" "config path" \
 		publish "publish status" "publish schedule install" "publish schedule remove" \
-		"publish schedule status" "serve agent install" "serve agent remove" "serve agent status" \
+		"publish schedule status" "serve agent install" "serve agent remove" "serve agent status" "serve agent restart" \
 		"drive login" "drive status" "drive logout" "drive folder create" \
 		"config set" "ledger list" "ledger add" "ledger remove" completions info; do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done

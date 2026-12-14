@@ -270,6 +270,9 @@ enum AgentCmd {
     Remove,
     /// Whether the agent is installed and running, on which port.
     Status,
+    /// Restart a loaded agent on the installed binary (`make install` does
+    /// this); nothing to do when none is loaded.
+    Restart,
 }
 
 #[derive(clap::Args, Debug)]
@@ -429,10 +432,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             writes,
             open,
         }) => {
-            if *writes || *open || port.is_some() {
-                return Err(CliError::Usage(
-                    "the agent is always read-only and never opens a page; give --port after `agent install`".into(),
-                ));
+            let refused = if *writes {
+                Some("--writes can't be used with `serve agent`: the agent is always read-only")
+            } else if *open {
+                Some("--open can't be used with `serve agent`: the agent opens no page")
+            } else if port.is_some() {
+                Some("--port goes after the subcommand: `serve agent install --port N`")
+            } else {
+                None
+            };
+            if let Some(why) = refused {
+                return Err(CliError::Usage(why.into()));
             }
             let s = match cmd {
                 AgentCmd::Install { port } => {
@@ -441,6 +451,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 }
                 AgentCmd::Remove => schedule::agent_remove()?,
                 AgentCmd::Status => schedule::agent_status()?,
+                AgentCmd::Restart => schedule::agent_restart()?,
             };
             output::emit(json_mode, "creator-portal-serve-agent", to_value(&s), |v| {
                 output::kv(v, 0)

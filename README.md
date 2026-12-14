@@ -599,8 +599,13 @@ by hand on another port. Its log is `serve.log` in the data directory's
 restart it after installing any other way:
 
 ```sh
-launchctl kickstart -k gui/$(id -u)/com.piekstra.creator-portal.serve
+creator-portal serve agent restart
+# or: launchctl kickstart -k gui/$(id -u)/com.piekstra.creator-portal.serve
 ```
+
+`serve agent status` says whether the port answers. While another program
+holds the port, the agent tries again every 10 seconds and writes one line
+to `serve.log` each time.
 
 `creator-portal config show` prints every setting with its default.
 Settings live in `~/.config/creator-portal/config.json`
@@ -695,7 +700,7 @@ any later ledger or calendar entry for the post outranks it.
 | `release <platform>` | Lift a hold |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
-| `serve agent install [--port N] \| remove \| status` | The launchd agent that keeps a read-only server running |
+| `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
 | `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |

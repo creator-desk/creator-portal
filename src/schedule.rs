@@ -66,6 +66,14 @@ fn domain() -> String {
     )
 }
 
+/// The exact inverse of `xml`.
+fn unxml(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -277,8 +285,16 @@ pub struct AgentStatus {
     pub port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// Whether something answers on 127.0.0.1 at the port. With no pid,
+    /// another program holds it: the agent tries again every 10 seconds,
+    /// one line in serve.log each time, until it is free.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listening: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_exit: Option<String>,
+    /// What `restart` did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restarted: Option<bool>,
 }
 
 /// The server's plist. Never `--writes`: replies stay a choice made at the
@@ -363,6 +379,43 @@ pub fn agent_install(port: u16, config: Option<&str>) -> Result<AgentStatus, Cli
     agent_status()
 }
 
+/// Restart a loaded agent on the installed binary; nothing to do when none
+/// is loaded.
+pub fn agent_restart() -> Result<AgentStatus, CliError> {
+    let before = agent_status()?;
+    if !before.loaded {
+        return Ok(AgentStatus {
+            restarted: Some(false),
+            ..before
+        });
+    }
+    let out = Command::new("launchctl")
+        .args(["kickstart", "-k", &format!("{}/{}", domain(), SERVE_LABEL)])
+        .output()
+        .map_err(|e| CliError::Other(format!("cannot run launchctl: {e}")))?;
+    if !out.status.success() {
+        return Err(CliError::Other(format!(
+            "launchctl kickstart failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    // Give it the moment it takes to listen, so the answer is about the new process.
+    for _ in 0..20 {
+        let s = agent_status()?;
+        if s.listening == Some(true) && s.pid.is_some() {
+            return Ok(AgentStatus {
+                restarted: Some(true),
+                ..s
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Ok(AgentStatus {
+        restarted: Some(true),
+        ..agent_status()?
+    })
+}
+
 pub fn agent_remove() -> Result<AgentStatus, CliError> {
     unload(SERVE_LABEL)?;
     agent_status()
@@ -376,10 +429,7 @@ fn program_arguments(plist: &str) -> Vec<String> {
     let rest = &plist[i..plist[i..].find("</array>").map_or(plist.len(), |e| i + e)];
     rest.split("<string>")
         .skip(1)
-        .filter_map(|p| {
-            p.split_once("</string>")
-                .map(|(v, _)| v.replace("&amp;", "&"))
-        })
+        .filter_map(|p| p.split_once("</string>").map(|(v, _)| unxml(v)))
         .collect()
 }
 
@@ -415,7 +465,15 @@ pub fn agent_status() -> Result<AgentStatus, CliError> {
         program: args.first().cloned(),
         port,
         pid: field("pid").and_then(|p| p.parse().ok()),
+        listening: port.map(|p| {
+            std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
+                std::time::Duration::from_millis(500),
+            )
+            .is_ok()
+        }),
         last_exit: field("last exit code"),
+        restarted: None,
     })
 }
 
@@ -478,6 +536,24 @@ mod tests {
         assert_eq!(
             program_arguments(&p),
             ["/u/.cargo/bin/creator-portal", "serve", "--port", "8766"]
+        );
+        let odd = serve_plist(
+            Path::new("/u/a&b <c>/\"creator-portal\""),
+            8766,
+            "/usr/bin",
+            Path::new("/d/logs/serve.log"),
+            Some("/c/x&y<z>\".json"),
+        );
+        assert_eq!(
+            program_arguments(&odd),
+            [
+                "/u/a&b <c>/\"creator-portal\"",
+                "serve",
+                "--port",
+                "8766",
+                "--config",
+                "/c/x&y<z>\".json"
+            ]
         );
     }
 }
