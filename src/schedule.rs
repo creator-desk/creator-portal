@@ -410,10 +410,14 @@ pub fn agent_restart() -> Result<AgentStatus, CliError> {
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    Ok(AgentStatus {
-        restarted: Some(true),
-        ..agent_status()?
-    })
+    let s = agent_status()?;
+    let log = paths::logs(&paths::data_dir()?).join("serve.log");
+    Err(CliError::Other(format!(
+        "the agent restarted but nothing answers on port {} after 5 seconds (last exit code {}); see {}",
+        s.port.map_or("?".into(), |p| p.to_string()),
+        s.last_exit.as_deref().unwrap_or("none"),
+        log.display()
+    )))
 }
 
 pub fn agent_remove() -> Result<AgentStatus, CliError> {
