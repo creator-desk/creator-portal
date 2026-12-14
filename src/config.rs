@@ -132,8 +132,8 @@ pub struct Config {
     /// it is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, ProfileName>,
-    /// Hours between a platform's scheduled reads, by platform name, in
-    /// place of its default (`every`).
+    /// Hours between a platform's reads in every run that does not name
+    /// it, by platform name, in place of its default (`every`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub read_every: BTreeMap<String, u32>,
     /// Where each design's drawing is: path templates in which `{slug}`
@@ -201,9 +201,9 @@ pub struct Config {
 pub const DEFAULT_PORT: u16 = 8765;
 pub const DEFAULT_POST_LIMIT: u32 = 200;
 
-/// Hours between scheduled reads of the platforms read through `meta`.
-/// One Meta app reads Instagram, Facebook and Threads, and Meta blocked it
-/// on 2026-12-11 after a day of hourly reads of all three.
+/// Hours between reads of the platforms read through `meta`, in every
+/// run that does not name them. One Meta app reads Instagram, Facebook and
+/// Threads, and Meta blocked it after a day of hourly reads of all three.
 pub const META_EVERY: u32 = 6;
 
 /// The keys `config set` takes.
@@ -309,7 +309,7 @@ impl Config {
         self.post_limit.unwrap_or(DEFAULT_POST_LIMIT)
     }
 
-    /// Hours between `p`'s scheduled reads: `read_every`, else
+    /// Hours between `p`'s reads (every run that does not name it): `read_every`, else
     /// [`META_EVERY`] for a platform read through `meta`, else every hour.
     pub fn every(&self, p: &PlatformCfg) -> u32 {
         let through_meta =
