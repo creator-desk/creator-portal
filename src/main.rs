@@ -259,7 +259,7 @@ struct SnapshotArgs {
     /// stored for the hour are kept).
     #[arg(long)]
     again: bool,
-    /// Only this platform (repeatable).
+    /// Only this platform (repeatable); `website` names the site's read.
     #[arg(long = "platform")]
     platforms: Vec<String>,
 }
@@ -426,6 +426,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Snapshot(a) => {
             let cfg = config::load(cfg_path)?;
+            // `website` names the site's read beside the platforms.
             for p in a.platforms.iter().filter(|p| *p != "website") {
                 cfg.platform(p)?;
             }
@@ -1093,6 +1094,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "publish",
                     "drive",
                     "ledger",
+                    "website",
                 ],
             )
             .with_build(pk_cli_core::build_info!());

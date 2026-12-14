@@ -70,6 +70,9 @@ pub struct Read {
     /// entries may be missing.
     #[serde(default)]
     pub partial: bool,
+    /// The account and host the stored counts were read for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// Why the last try did not read, for this computer's screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -146,7 +149,7 @@ pub fn hosts(host: &str) -> Vec<String> {
 }
 
 /// Cloudflare's answer, as rows. Errors are Cloudflare's own words.
-pub fn parse(v: &Value) -> Result<(Vec<Row>, bool), String> {
+pub fn parse(v: &Value) -> Result<(Vec<Row>, bool), Fault> {
     if let Some(errs) = v
         .get("errors")
         .and_then(Value::as_array)
@@ -156,10 +159,20 @@ pub fn parse(v: &Value) -> Result<(Vec<Row>, bool), String> {
             .iter()
             .filter_map(|e| e.get("message").and_then(Value::as_str))
             .collect();
-        return Err(if said.is_empty() {
-            "Cloudflare answered with an error".into()
-        } else {
-            said.join("; ")
+        // Cloudflare's code when it gives one; its words otherwise.
+        let authz = errs.iter().any(|e| {
+            e.pointer("/extensions/code").and_then(Value::as_str) == Some("authz")
+                || e["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("authz") || m.contains("not authorized"))
+        });
+        return Err(Fault {
+            authz,
+            why: if said.is_empty() {
+                "Cloudflare answered with an error".into()
+            } else {
+                said.join("; ")
+            },
         });
     }
     let acc = v
@@ -186,27 +199,71 @@ pub fn parse(v: &Value) -> Result<(Vec<Row>, bool), String> {
                 day,
                 kind,
                 key,
+                // A count that is not there is a changed answer, not a 0:
+                // stored, it would pass for a day with no visits.
                 visits: g
                     .pointer("/sum/visits")
                     .and_then(Value::as_i64)
-                    .unwrap_or(0),
-                views: g["count"].as_i64().unwrap_or(0),
+                    .ok_or_else(|| format!("a `{kind}` group without `sum.visits`"))?,
+                views: g["count"]
+                    .as_i64()
+                    .ok_or_else(|| format!("a `{kind}` group without `count`"))?,
             });
         }
     }
     Ok((rows, partial))
 }
 
-/// Replace what is stored for the days `from` to `to`.
+/// Why Cloudflare's answer was not read: its words, and whether it was
+/// about the token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    pub authz: bool,
+    pub why: String,
+}
+
+impl<S: Into<String>> From<S> for Fault {
+    fn from(why: S) -> Self {
+        Fault {
+            authz: false,
+            why: why.into(),
+        }
+    }
+}
+
+/// The oldest day kept: the longest view.
+pub const KEEP_DAYS: i64 = 184;
+
+/// Replace what is stored for the days `from` to `to`. When the source (the
+/// account and host) differs from the one stored, everything stored is
+/// dropped first, so two sites never add up; days older than [`KEEP_DAYS`]
+/// go too.
 pub fn store_rows(
     store: &Store,
     from: &str,
     to: &str,
     rows: &[Row],
     at: &str,
+    source: &str,
+    stored_source: Option<&str>,
 ) -> Result<(), CliError> {
     let sql = |e: rusqlite::Error| CliError::Other(format!("database: {e}"));
     let tx = store.conn.unchecked_transaction().map_err(sql)?;
+    if stored_source.is_some_and(|s| s != source) {
+        tx.execute_batch("DELETE FROM website; DELETE FROM website_days;")
+            .map_err(sql)?;
+    }
+    let oldest = to
+        .parse::<Date>()
+        .ok()
+        .and_then(|d| d.checked_sub(jiff::Span::new().days(KEEP_DAYS - 1)).ok())
+        .map(|d| d.to_string());
+    if let Some(o) = oldest {
+        tx.execute("DELETE FROM website WHERE day < ?1", params![o])
+            .map_err(sql)?;
+        tx.execute("DELETE FROM website_days WHERE day < ?1", params![o])
+            .map_err(sql)?;
+    }
     tx.execute(
         "DELETE FROM website WHERE day BETWEEN ?1 AND ?2",
         params![from, to],
@@ -339,22 +396,21 @@ fn read_with(
         .map_err(|e| CliError::Other(e.to_string()))?;
     let got = token()
         .and_then(|t| ask(endpoint, &t, &query(account, host, from, to)))
-        .and_then(|v| {
-            parse(&v).map_err(|why| {
-                (
-                    if why.contains("authz") || why.contains("not authorized") {
-                        "token"
-                    } else {
-                        "failed"
-                    },
-                    why,
-                )
-            })
-        });
+        .and_then(|v| parse(&v).map_err(|f| (if f.authz { "token" } else { "failed" }, f.why)));
     let r = match got {
         Ok((rows, partial)) => {
-            store_rows(store, &from.to_string(), &to.to_string(), &rows, &at)?;
+            let source = format!("{account} {host}");
+            store_rows(
+                store,
+                &from.to_string(),
+                &to.to_string(),
+                &rows,
+                &at,
+                &source,
+                before.source.as_deref(),
+            )?;
             Read {
+                source: Some(source),
                 state: "ok".into(),
                 last_try: Some(at.clone()),
                 last_ok: Some(at),
@@ -474,9 +530,10 @@ pub fn view(cfg: &Config, store: &Store, days: i64) -> Result<View, CliError> {
 }
 
 pub fn view_until(cfg: &Config, store: &Store, days: i64, today: Date) -> Result<View, CliError> {
+    let days = days.clamp(1, KEEP_DAYS);
     let sql = |e: rusqlite::Error| CliError::Other(format!("database: {e}"));
     let from = today
-        .checked_sub(jiff::Span::new().days(days.max(1) - 1))
+        .checked_sub(jiff::Span::new().days(days - 1))
         .map_err(|e| CliError::Other(e.to_string()))?;
     let (f, t) = (from.to_string(), today.to_string());
     let mut covered = std::collections::HashSet::new();
@@ -657,7 +714,20 @@ mod tests {
         let err = parse(
             &json!({"data": null, "errors": [{"message": "not authorized for that account"}]}),
         );
-        assert_eq!(err.unwrap_err(), "not authorized for that account");
+        assert_eq!(
+            err.unwrap_err(),
+            Fault {
+                authz: true,
+                why: "not authorized for that account".into()
+            }
+        );
+        let coded = parse(&json!({"errors": [{"message": "no", "extensions": {"code": "authz"}}]}));
+        assert!(coded.unwrap_err().authz);
+        // A group missing its counts is a changed answer, not zero visits.
+        let mut changed = fixture();
+        changed["data"]["viewer"]["accounts"][0]["total"][0]["sum"] = json!({});
+        let f = parse(&changed).unwrap_err();
+        assert!(!f.authz && f.why.contains("sum.visits"), "{f:?}");
         assert!(parse(&json!({"data": {"viewer": {"accounts": []}}})).is_err());
     }
 
@@ -691,6 +761,8 @@ mod tests {
             "2026-12-14",
             &rows,
             "2026-12-14T12:00:00Z",
+            "a site.example",
+            None,
         )
         .unwrap();
         let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
@@ -733,11 +805,72 @@ mod tests {
             "2026-12-14",
             &[],
             "2026-12-14T13:00:00Z",
+            "a site.example",
+            Some("a site.example"),
         )
         .unwrap();
         let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
         assert_eq!(v.visits, 0);
         assert_eq!(v.days_read, 3);
+
+        // Another site's read drops this one's days, and nothing older than
+        // the longest view is kept.
+        store_rows(
+            &store,
+            "2026-12-14",
+            "2026-12-14",
+            &[],
+            "t",
+            "b other.example",
+            Some("a site.example"),
+        )
+        .unwrap();
+        let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
+        assert_eq!(v.days_read, 1, "only the new site's day");
+        store_rows(
+            &store,
+            "2026-01-01",
+            "2026-01-01",
+            &[],
+            "t",
+            "b other.example",
+            Some("b other.example"),
+        )
+        .unwrap();
+        store_rows(
+            &store,
+            "2026-12-14",
+            "2026-12-14",
+            &[],
+            "t",
+            "b other.example",
+            Some("b other.example"),
+        )
+        .unwrap();
+        let old: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM website_days WHERE day = '2026-01-01'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old, 0);
+        // A range is bounded.
+        assert_eq!(
+            view_until(&cfg(), &store, 5_000_000, "2026-12-14".parse().unwrap())
+                .unwrap()
+                .days
+                .len(),
+            184
+        );
+        assert_eq!(
+            view_until(&cfg(), &store, -3, "2026-12-14".parse().unwrap())
+                .unwrap()
+                .days
+                .len(),
+            1
+        );
     }
 
     #[test]

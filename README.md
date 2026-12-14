@@ -93,6 +93,12 @@ Setting it up:
    the token asks the keychain once; allow it always, and the hourly runs
    read it with dialogs off. Until then they say `allow` and read nothing.
 
+Changing `website_account` or `website_host` drops the counts stored for
+the old one at the next read, so two sites never add up; the store keeps 184
+days. A read that stops (a token to renew, a keychain to allow, a failure)
+is said through `alert_command` as the platforms' stops are, and when it
+reads again.
+
 ## How it reads the platforms
 
 Every platform tool speaks one shape, the `social/v1` profile of the
@@ -656,13 +662,13 @@ any later ledger or calendar entry for the post outranks it.
 | Command | What it does |
 |---|---|
 | `serve [--port N] [--writes] [--open]` | The web portal |
-| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour |
+| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour, and the website's last 30 days when it is set up (at most once an hour). `--platform website` reads only the site |
 | `status` | Each platform's profile, state, last good reading and any hold; the schedule; what the reads beyond Divoom's posts cost in the last 24 hours and when they run next; whether alerts can be sent |
 | `designs`, `posts [--platform P] [--unjoined]` | The content view |
 | `history <platform> <post>` | One post's counts at every stored hour, gaps included |
 | `reception [--days N]` | The reception view's numbers |
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
-| `website read` | Read the site's last 30 days now (at the screen: a new build may ask the keychain once) |
+| `website read` | Read the site's last 30 days now (at the screen: a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
 | `people` | The People view's document |
@@ -692,7 +698,7 @@ Every command takes `--json` and prints one document tagged
 |---|---|
 | 0 | ok |
 | 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet |
-| 3 | sign-in to renew |
+| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`) |
 | 4 | not found |
 | 5 | upstream (a platform that has blocked the app among them), or a reply whose fate is unknown |
 | 6 | confirmation needed |

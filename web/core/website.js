@@ -69,6 +69,7 @@ export function drawWebsite(root, w, titles = {}) {
     return;
   }
 
+  if (r.partial) root.append(h("p", { class: "cp-muted cp-site-more" }, "Cloudflare cut the last read's lists short: the smallest pages, sites and countries may be missing. The daily totals are whole."));
   const grid = h("div", { class: "cp-site-grid" });
   root.append(grid);
 

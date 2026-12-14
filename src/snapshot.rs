@@ -278,6 +278,20 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         // refused.
         let mut news: Vec<PlatformResult> = out.clone();
         news.extend(out.iter().filter_map(|r| r.extra.as_deref().cloned()));
+        // The site, under the states the alerts know: a token to renew or a
+        // keychain to allow needs a person, as a platform's sign-in does.
+        if let Some(w) = &website {
+            let state = match w.state.as_str() {
+                "ok" => Some("ok"),
+                "token" => Some("signin"),
+                "allow" => Some("held"),
+                "failed" => Some("failed"),
+                _ => None,
+            };
+            if let Some(state) = state {
+                news.push(result("website", state, w.problem.clone()));
+            }
+        }
         (
             crate::alert::after_run(cfg, store, &hour, &news),
             crate::followers::after_run(cfg, store, &local),
