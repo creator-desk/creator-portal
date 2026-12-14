@@ -7,7 +7,7 @@
 import { h, icon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, under, VIEWS as SHOWN } from "../../core/router.js";
-import { PLATFORMS, METRICS, pname, pcolor, fmt, isNum, DASH, ago, when, hourLabel, isStale, cap, plural, now, isoDate, stateLabel, paceOf, paceOfAll } from "../../core/format.js";
+import { PLATFORMS, METRICS, SLOT_STATES, pname, pcolor, fmt, isNum, DASH, ago, when, hourLabel, isStale, cap, plural, now, isoDate, stateLabel, paceOf, paceOfAll } from "../../core/format.js";
 import { sum, sums, oldest, newestTotal, latest, latestTotal, sumLine, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
 import { chartCard, hbars, columns, sparkline, dataTable, hideTip, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
@@ -799,7 +799,7 @@ function closeDrawer() {
 
 // ---- calendar ------------------------------------------------------------------
 
-const SLOT = { out: ["Went out", "good"], planned: ["Planned", "neutral"], due: ["Due now", "warning"], missed: ["Not out", "serious"] };
+const SLOT = SLOT_STATES;
 const parseDay = (x) => {
   const [y, mo, d] = x.split("-").map(Number);
   return new Date(y, mo - 1, d);
@@ -853,7 +853,8 @@ function slotPill({ sl, e, day, time: t }) {
   const other = day && day !== e.date ? `${dayLabel(parseDay(day))}${time ? ", " : ""}` : "";
   const off = sl.off_by_minutes;
   const views = sl.post?.counts?.views;
-  const tip = [sl.caption, sl.post && `${sl.post.title || sl.post.id}: views ${isNum(views) ? fmt.format(views) : DASH}, read ${ago(sl.post.as_of)}`].filter(Boolean).join("\n");
+  const found = sl.state === "out" && sl.seen_at ? `Found on ${pname(sl.platform)} ${ago(sl.seen_at)}${sl.seen_by === "scheduler" ? " by the scheduler" : ""}` : null;
+  const tip = [sl.caption, sl.post && `${sl.post.title || sl.post.id}: views ${isNum(views) ? fmt.format(views) : DASH}, read ${ago(sl.post.as_of)}`, found, sl.reason].filter(Boolean).join("\n");
   const dot = h("span", { class: `dot ${tone}`, "aria-hidden": "true" });
   const pill = h(
     "span",
@@ -865,6 +866,7 @@ function slotPill({ sl, e, day, time: t }) {
     e.unplanned ? h("span", { class: "off" }, "not on the plan") : null,
     isNum(off) && Math.abs(off) >= 5 ? h("span", { class: "off" }, `${fmt.format(Math.abs(off))} min ${off > 0 ? "late" : "early"}`) : null,
     sl.post && isNum(views) ? h("span", { class: "views" }, `${fmt.format(views)} views`) : null,
+    !sl.post && sl.state === "out" && sl.url ? h("a", { class: "off", href: sl.url, target: "_blank", rel: "noopener" }, "open") : null,
   );
   if (sl.post) {
     pill.classList.add("has-post");

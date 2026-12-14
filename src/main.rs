@@ -28,6 +28,7 @@ mod profile;
 mod publish;
 mod runner;
 mod schedule;
+mod sent;
 mod server;
 mod snapshot;
 mod store;
@@ -761,12 +762,15 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 for e in &v.entries {
                     println!("{}  {}", e.date, e.title);
                     for s in &e.slots {
-                        let what = match (&s.post, &s.perhaps) {
-                            (Some(p), _) => {
+                        let what = match (&s.post, &s.url, &s.perhaps) {
+                            (Some(p), _, _) => {
                                 format!("out: {}", p.url.clone().unwrap_or_else(|| p.id.clone()))
                             }
-                            (None, Some(p)) => format!("perhaps {} (link it)", p.id),
-                            _ => String::new(),
+                            (None, Some(u), _) if s.state == "out" => {
+                                format!("out: {u} (seen by the scheduler)")
+                            }
+                            (None, _, Some(p)) => format!("perhaps {} (link it)", p.id),
+                            _ => s.reason.clone().unwrap_or_default(),
                         };
                         let planned = s.planned_local.as_deref().unwrap_or("not planned");
                         println!("  {:<10} {planned:<16} {:<8} {what}", s.platform, s.state);

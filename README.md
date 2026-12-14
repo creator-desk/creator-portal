@@ -18,7 +18,7 @@ Google.
 | View | What it is | Where it comes from |
 |---|---|---|
 | Content | Each design, every post of it on every platform, and each post's newest views, likes, comments, shares and saves with the age of the reading | the snapshot store, joined to designs by your publish ledgers, your calendar and links you make by hand |
-| Calendar | Each planned post against what went out: out, planned, due, not out, minutes early or late, and an unlinked post published near the planned time as a suggestion; and each post nothing planned, on the day it went out | your plan's `calendar.yaml` and the store |
+| Calendar | Each planned post against what went out, from evidence: posted (with its link and when it was found), planned, due, failed or not confirmed yet (with the reason), minutes early or late, and an unlinked post published near the planned time as a suggestion; each post nothing planned, on the day it went out; and when each platform and the scheduler were last checked | your plan's `calendar.yaml`, the store, and the posting scheduler's records |
 | Reception | One chart per count (followers, views, likes and the rest) across platforms: stacked into their sum, or as lines on one axis, or one platform alone on its own axis; totals by series and the median by posting hour; each with a table view | the store only |
 | Inbox | Comments waiting for an answer on every platform, a reply box with the platform tool's dry run, and a community watcher's recent events | each platform's `comments unanswered`, read fresh |
 | Divoom | Your level, points, experience to the next level and today's missions, and the gallery's running contest (its entries and artists, and how an entry is titled) with Divoom's announcements, each with the time it was read | copies the snapshot keeps from `pixoo community rewards`, `contest` and, with `phone_messages`, `messages` |
@@ -558,6 +558,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | Key | What it is |
 |---|---|
 | `plan_dir` | A folder with `calendar.yaml`: dated entries, each a design with its series and a planned time per platform (`pixoo-studio-calendar/v1`). Name the copy your posting job reads: in another checkout the plan can be days behind |
+| `scheduler_state` | The posting scheduler's state file (JSON with `posts` keyed `<platform>/<design>`: each send's state, error, post id and address, and `live` once the scheduler found the post on its platform). The calendar reads it as evidence, and its addresses join a post sent under another id (TikTok, through Buffer) |
 | `ledgers` | Publish ledgers (`ledger add`): JSON whose top-level keys are design slugs, with post ids under a key you name, at any depth |
 | `watcher_log`, `watcher_state` | A community watcher's events log (`YYYY-MM-DD HH:MM KIND detail` lines) and its state file, shown beside the inbox |
 | `watcher_stats`, `watcher_platform` | That watcher's counts log (JSON lines, `{"v": 1, "at", "followers", "posts": [...]}`), imported by each snapshot and used in place of the portal's own read while it is current; the platform it watches (default `divoom`) |
@@ -585,8 +586,18 @@ A post is joined to its design by, in order:
 1. a link you made (`creator-portal link`, or the page's link form);
 2. a ledger entry, which names the post by its id, or by its address under
    `url` beside that;
-3. a calendar post that names its post id or address;
-4. a suggestion you confirmed (below), shown as joined by "suggestion".
+3. the scheduler's record of the send (`scheduler_state`), by its post id
+   or by the address the platform gave back;
+4. a calendar post that names its post id or address;
+5. a suggestion you confirmed (below), shown as joined by "suggestion".
+
+A calendar slot's status comes from evidence. It is **posted** once a
+snapshot found the post on its platform, or the scheduler did after sending
+it (each with the link and the time it was found). It is **failed** only
+when the scheduler recorded a failure and no post is found. Once its time
+has passed with neither, it is **not confirmed yet**, with the reason: what
+the scheduler recorded, and when the platform was last read. The calendar
+says when each platform and the scheduler were last checked.
 
 The portal never infers a design from a post's own title or caption. It
 suggests, and you confirm: the calendar view offers a likely post for a

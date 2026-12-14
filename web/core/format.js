@@ -35,6 +35,18 @@ export const STATES = {
   never: ["No snapshot yet", "neutral"],
   skipped: ["Stored this hour", "good"],
 };
+// [label, tone, icon] for a calendar slot, from evidence: Posted once a
+// snapshot or the scheduler found the post; Failed only on a failure the
+// scheduler recorded with no post found; otherwise Not confirmed yet.
+// `missed` is the word of copies made before this.
+export const SLOT_STATES = {
+  out: ["Posted", "good", "check"],
+  planned: ["Planned", "neutral", "clock"],
+  due: ["Due now", "warning", "alert"],
+  failed: ["Failed", "serious", "x"],
+  unconfirmed: ["Not confirmed yet", "warning", "clock"],
+  missed: ["Not confirmed yet", "warning", "clock"],
+};
 export const stateLabel = (s) => (STATES[s] || [s])[0];
 export const stateTone = (s) => (STATES[s] || [s, "neutral"])[1];
 

@@ -1,0 +1,62 @@
+{
+  "updated_at": "2026-12-14T06:03:00-05:00",
+  "stopped": {},
+  "posts": {
+    "tiktok/example-lake": {
+      "at": "2026-12-12T13:00",
+      "design": "example-lake",
+      "platform": "tiktok",
+      "post_id": "dummy-buffer-0001",
+      "scheduled_at": "2026-12-12T18:00:00.000Z",
+      "sent_at": "2026-12-12T07:00:11-05:00",
+      "state": "sent",
+      "status": "scheduled",
+      "live": {
+        "at": "2026-12-12T14:16:00-05:00",
+        "status": "sent",
+        "url": "https://tiktok.example/@example/video/900000000000000001"
+      },
+      "url": "https://tiktok.example/@example/video/900000000000000001"
+    },
+    "youtube/example-lake": {
+      "at": "2026-12-12T15:00",
+      "design": "example-lake",
+      "platform": "youtube",
+      "state": "failed",
+      "error": "youtube: the upload quota for today is used up"
+    },
+    "facebook/example-lake": {
+      "at": "2026-12-12T09:00",
+      "design": "example-lake",
+      "platform": "facebook",
+      "state": "failed",
+      "already_posted": true,
+      "error": "meta: this video was posted before"
+    },
+    "threads/example-lake": {
+      "at": "2026-12-12T08:00",
+      "design": "example-lake",
+      "platform": "threads",
+      "post_id": "900000000000000010",
+      "sent_at": "2026-12-12T08:00:05-05:00",
+      "state": "sent",
+      "status": "published",
+      "url": "https://threads.example/@example/post/EXAMPLE10"
+    },
+    "instagram/example-twice": {
+      "at": "2026-12-13T09:00",
+      "design": "example-twice",
+      "platform": "instagram",
+      "post_id": "900000000000000020",
+      "state": "sent"
+    },
+    "instagram/example-twice-again": {
+      "at": "2026-12-15T09:00",
+      "design": "example-twice",
+      "platform": "instagram",
+      "state": "pending",
+      "error": "meta: the app is rate limited; tried again next pass"
+    },
+    "divoom/example-lake": "not a record"
+  }
+}

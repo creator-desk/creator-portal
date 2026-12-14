@@ -6,7 +6,7 @@
 import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
-import { PLATFORMS, METRICS, pname, pcolor, stateLabel, fmt, count, isNum, ago, when, hourLabel, cap, plural, isoDate, DASH, now, paceOf, paceOfAll } from "../../core/format.js";
+import { PLATFORMS, METRICS, SLOT_STATES, pname, pcolor, stateLabel, fmt, count, isNum, ago, when, hourLabel, cap, plural, isoDate, DASH, now, paceOf, paceOfAll } from "../../core/format.js";
 import { sum, oldest, newestTotal, latest, latestTotal, sumLine, platformsWithData, platformsNamed, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
 import { chartCard, hbars, columns, sparkline, dataTable, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
@@ -36,12 +36,7 @@ const NAV = [
   ["people", "People", "users"],
   ["inbox", "Inbox", "inbox"],
 ].filter(([id]) => VIEWS.includes(id));
-const SLOT = {
-  out: ["Went out", "good", "check"],
-  planned: ["Planned", "neutral", "clock"],
-  due: ["Due now", "warning", "alert"],
-  missed: ["Not out", "serious", "x"],
-};
+const SLOT = SLOT_STATES;
 const KIND = { FOLLOWED_BACK: "Followed back", STOPPED: "Stopped", RESUMED: "Resumed", REPLIED: "Replied", LIKED: "Liked", NEW_FOLLOWER: "New follower", DM: "Message" };
 
 // ---- small helpers -------------------------------------------------------------
@@ -880,7 +875,7 @@ export function mount(root, ctx) {
           byDay.get(x.day).push(x);
         }
         for (const list of byDay.values()) list.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
-        loaded = { byDay, tz: doc.timezone };
+        loaded = { byDay, tz: doc.timezone, checked: doc.checked || {}, schedulerChecked: doc.scheduler_checked, schedulerRead: doc.scheduler_read };
         firstPlanned(m).then((fp) => {
           if (my !== token) return;
           const waiting = m.platforms.filter((p) => !m.active.includes(p.platform));
@@ -939,7 +934,7 @@ export function mount(root, ctx) {
                 h("span", { class: "g-day-dots" }, items.slice(0, 10).map((x) => dot(x.sl.platform, x.sl.state !== "out"))),
                 h(
                   "span",
-                  { class: ["g-day-tally", tally.missed ? "g-tone-serious" : tally.due ? "g-tone-warning" : ""] },
+                  { class: ["g-day-tally", tally.failed ? "g-tone-serious" : tally.unconfirmed || tally.missed || tally.due ? "g-tone-warning" : ""] },
                   Object.entries(tally)
                     .map(([st, n]) => `${n} ${(SLOT[st] || [st])[0].toLowerCase()}`)
                     .join(" · "),
@@ -957,7 +952,11 @@ export function mount(root, ctx) {
       const k = cal.day;
       const items = loaded.byDay.get(k) || [];
       const d = new Date(`${k}T12:00:00`);
-      side.replaceChildren(h("p", { class: "g-eyebrow" }, d.toLocaleDateString(undefined, { weekday: "long" })), h("h2", { class: "g-day-title" }, d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })));
+      side.replaceChildren(
+        h("p", { class: "g-eyebrow" }, d.toLocaleDateString(undefined, { weekday: "long" })),
+        h("h2", { class: "g-day-title" }, d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })),
+        checkedLine(loaded),
+      );
       if (!items.length) {
         side.append(h("p", { class: "g-muted" }, "No post on this day, planned or out."));
         const nextDay = [...loaded.byDay.keys()].sort().find((x) => x > k);
@@ -1005,6 +1004,9 @@ export function mount(root, ctx) {
                         readAt(sl.post.as_of, { every: paceOf(sl.post.platform) }),
                       )
                     : null,
+                  sl.state === "out" && sl.url ? h("span", { class: "g-slot-seen" }, h("a", { href: sl.url, target: "_blank", rel: "noopener" }, `Open on ${pname(sl.platform)}`), sl.seen_at && !sl.post ? ` · found ${when(sl.seen_at)}${sl.seen_by === "scheduler" ? " by the scheduler" : ""}` : "") : null,
+                  sl.state === "out" && !sl.url && sl.seen_at ? h("span", { class: "g-slot-seen" }, `Found ${when(sl.seen_at)}`) : null,
+                  sl.reason ? h("span", { class: "g-slot-reason" }, sl.reason) : null,
                   sl.perhaps ? h("span", { class: "g-slot-post" }, `Perhaps “${sl.perhaps.title || sl.perhaps.id}”, published ${when(sl.perhaps.published_at)}`) : null,
                   sl.caption ? h("span", { class: "g-slot-caption" }, sl.caption) : null,
                 );
@@ -1021,6 +1023,19 @@ export function mount(root, ctx) {
         draw();
       },
     };
+  }
+  // When each source last looked for posts, so a day's ticks can be trusted
+  // or waited on: each platform's newest snapshot, and the scheduler's records.
+  function checkedLine(l) {
+    // Platforms read at the same time share one time.
+    const byTime = new Map();
+    for (const p of PLATFORMS.filter((x) => l.checked?.[x])) {
+      const t = when(l.checked[p]);
+      byTime.set(t, [...(byTime.get(t) || []), pname(p)]);
+    }
+    const parts = [...byTime].map(([t, names]) => `${names.join(", ")} ${t}`);
+    if (l.schedulerRead) parts.push(l.schedulerChecked ? `the scheduler ${when(l.schedulerChecked)}` : "the scheduler: no records yet");
+    return parts.length ? h("p", { class: "g-cal-checked" }, `Last checked: ${parts.join(" · ")}`) : null;
   }
   const addMonths = (ymd, n) => {
     const d = new Date(`${ymd}T12:00:00`);
