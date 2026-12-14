@@ -287,7 +287,8 @@ struct SnapshotArgs {
     #[arg(long)]
     scheduled: bool,
     /// Read again even when this hour is already stored (counts already
-    /// stored for the hour are kept).
+    /// stored for the hour are kept). A platform read every few hours
+    /// still waits its turn unless named with --platform.
     #[arg(long)]
     again: bool,
     /// Only this platform (repeatable); `website` names the site's read,

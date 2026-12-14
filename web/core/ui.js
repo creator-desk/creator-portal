@@ -157,7 +157,7 @@ export function refreshButton(reload, { label = "Refresh" } = {}) {
         {},
         h("p", {}, "This runs each platform's command-line tool, stores this hour, and takes up to a few minutes."),
         h("p", { class: "cp-muted" }, "A platform held for you runs now, at the screen: its sign-in may ask for your password."),
-        h("p", { class: "cp-muted" }, "A platform read every few hours, as Instagram, Facebook and Threads are by default, waits its turn."),
+        h("p", { class: "cp-muted" }, "A platform read every few hours, as Instagram, Facebook and Threads are by default, waits its turn; creator-portal snapshot --platform <name> reads one now."),
       ),
       actions: [
         { label: "Cancel", onclick: (close) => close() },
@@ -181,8 +181,8 @@ export function refreshButton(reload, { label = "Refresh" } = {}) {
             if (!r) return;
             const bad = r.platforms.filter((p) => !["ok", "skipped"].includes(p.state));
             // A platform read every few hours waits its turn, Refresh or not.
-            const turn = r.platforms.filter((p) => p.state === "skipped" && /^read every /.test(p.detail || ""));
-            const waits = turn.length ? ` Waiting its turn: ${turn.map((p) => `${pname(p.platform)} (next at ${hourLabel(p.detail.replace(/^read every \d+ hours; next at /, ""))})`).join(", ")}.` : "";
+            const turn = r.platforms.filter((p) => p.state === "skipped" && p.next_at);
+            const waits = turn.length ? ` Waiting its turn: ${turn.map((p) => `${pname(p.platform)} (next at ${hourLabel(p.next_at)})`).join(", ")}. To read one now: creator-portal snapshot --platform <name>.` : "";
             if (bad.length) toast(`Stored ${when(r.hour)}. Not read: ${bad.map((p) => `${pname(p.platform)} (${stateLabel(p.state)})`).join(", ")}.${waits}`, "warning", 12000);
             else if (turn.length) toast(`Stored ${when(r.hour)}.${waits}`, "good", 9000);
             else toast(`Stored ${when(r.hour)} for every platform.`, "good");

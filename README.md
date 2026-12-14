@@ -668,7 +668,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | `watcher_stats`, `watcher_platform` | That watcher's counts log (JSON lines, `{"v": 1, "at", "followers", "posts": [...]}`), imported by each snapshot and used in place of the portal's own read while it is current; the platform it watches (default `divoom`) |
 | `port` | `serve`'s port on 127.0.0.1 (default 8765) |
 | `post_limit` | How many of each platform's newest posts a snapshot reads (default 200) |
-| `read_every` | Hours between a platform's scheduled reads, 1 to 24, as `platform=hours` separated by commas (default 6 for the platforms whose program is named `meta`, 1 for the rest; a wrapper under another name needs it set) |
+| `read_every` | Hours between a platform's reads, in every run, the page's Refresh included (`snapshot --platform <name>` reads it before its turn), 1 to 24, as `platform=hours` separated by commas (default 6 for the platforms whose program is named `meta`, 1 for the rest; a wrapper under another name needs it set) |
 | `profile.<platform>` | The account's profile in that platform's tool, given to it as `--profile` (see [Profiles](#profiles)). Kept under `profiles` in the file, so the built-in platform list stays as it is, and it outranks a `profile` in that platform's `platforms` entry. `""` clears both. Default none |
 | `platforms` | Replaces the built-in platform list: each `{name, program, prefix, args, legacy, disabled, profile}` |
 | `playlists` | The plan's playlists file (`pixoo-playlists/v1`): playlists and custom pages, each item a gallery id or the title of one of your posts |
@@ -726,7 +726,7 @@ any later ledger or calendar entry for the post outranks it.
 | Command | What it does |
 |---|---|
 | `serve [--port N] [--writes] [--open]` | The web portal |
-| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour, and the website's last 30 days when it is set up (at most once an hour). `--platform website` reads only the site. With `affiliate_profile` set, a `--scheduled` run also reads the Amazon Associates figures, at most once a day; `--platform affiliate` reads them now |
+| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour, and the website's last 30 days when it is set up (at most once an hour). `--platform website` reads only the site. With `affiliate_profile` set, a `--scheduled` run also reads the Amazon Associates figures, at most once a day; `--platform affiliate` reads them now. A platform read every few hours (`read_every`) is skipped until its turn, `--again` included; `--platform <name>` reads it now |
 | `status` | Each platform's profile, state, last good reading and any hold; the schedule; what the reads beyond Divoom's posts cost in the last 24 hours and when they run next; whether alerts can be sent |
 | `designs`, `posts [--platform P] [--unjoined]` | The content view |
 | `history <platform> <post>` | One post's counts at every stored hour, gaps included |
