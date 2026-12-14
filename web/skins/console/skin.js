@@ -5,6 +5,7 @@
 // never markup; a count a platform does not report reads "—", never 0.
 
 import { websiteSection } from "../../core/website.js";
+import { affiliateSection } from "../../core/affiliate.js";
 import { h, icon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, under, VIEWS as SHOWN } from "../../core/router.js";
@@ -1114,6 +1115,7 @@ function receptionView(root) {
       holder.replaceChildren();
       drawReception(holder, r, mt);
       websiteSection(holder, under(R).days, () => my === token);
+      affiliateSection(holder, under(R).days, () => my === token);
     })
     .catch((e) => {
       if (my !== token) return;

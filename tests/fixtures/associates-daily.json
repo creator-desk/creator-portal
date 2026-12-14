@@ -1,0 +1,14 @@
+{
+  "schema": "associates-daily/v1",
+  "store_id": "examplestore-20",
+  "from": "2026-01-01",
+  "to": "2026-01-03",
+  "currency": "USD",
+  "days": [
+    {"date": "2026-01-01", "clicks": 1, "items_ordered": 0, "items_shipped": 0, "returns": 0, "revenue": {"amount": "0.00", "currency": "USD"}, "earnings": {"amount": "0.00", "currency": "USD"}, "conversion_pct": "0.00"},
+    {"date": "2026-01-02", "clicks": 2, "items_ordered": 1, "items_shipped": 1, "returns": 0, "revenue": {"amount": "37.50", "currency": "USD"}, "earnings": {"amount": "1.13", "currency": "USD"}, "conversion_pct": "50.00"},
+    {"date": "2026-01-03", "clicks": 4, "items_ordered": 0, "items_shipped": 0, "returns": 0, "revenue": {"amount": "0.00", "currency": "USD"}, "earnings": {"amount": "0.00", "currency": "USD"}, "conversion_pct": "0.00"}
+  ],
+  "totals": {"clicks": 7, "items_ordered": 1, "items_shipped": 1, "returns": 0, "revenue": {"amount": "37.50", "currency": "USD"}, "earnings": {"amount": "1.13", "currency": "USD"}, "conversion_pct": "14.29"},
+  "fetched_at": "2026-01-03T17:00:00Z"
+}

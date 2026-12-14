@@ -13,6 +13,7 @@
 | Your Divoom level, points, missions and the running contest, as last read | `account/<platform>.json` in the data directory |
 | When the phone copy was last uploaded and why it was not; and how many comments waited on each platform when the Inbox was last read (numbers and times only) | `published.json` and `inbox-seen.json` in the data directory |
 | If you set up the Website section: the site's visits and page views per UTC day, in total and by page path, referring site and country (counts only), the Cloudflare account id and host they were read for, and when they were last read and why not. The phone copy carries the counts and when they were read, not the account id or why a read failed | `portal.db` and `website.json` in the data directory |
+| If you set up the Affiliate section: the Amazon Associates figures per local day (clicks, items ordered and shipped, returns, revenue and earnings), the store id and currency they are of, the figures by product (ASIN and title) and Amazon's notices as last read, and each `amz-assoc` call's time, exit code and reason. The phone copy carries only the totals and when they were read | `portal.db`, `affiliate.json` (and `affiliate.json.unusable-*`, a copy this build could not use) and `affiliate-runs.jsonl` in the data directory |
 | If you set up the Website section: a Cloudflare API token that can only read the one account's analytics | the Keychain, service `piekstra.creator-portal`, account `cloudflare-analytics` |
 | If you set up the phone copy: a Google sign-in for the `drive.file` permission, and the client it uses | a sealed vault of the portal's own, its key in the Keychain |
 | Backups of the store | `backups/` in the data directory (owner-only) |
@@ -75,8 +76,9 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   Drive: your designs, posts and plan, the counts each platform reported
   with their times, each platform's state, how many comments wait, and the
   art at 64 by 64 pixels, and your own Divoom level, missions and the
-  running contest, and with the Website section the site's counts per day,
-  page, referring site and country. It holds no path or error text of your computer (a calendar
+  running contest, with the Website section the site's counts per day,
+  page, referring site and country, and with the Affiliate section the
+  Associates totals (clicks, items, earnings) for 7, 30 and 90 days. It holds no path or error text of your computer (a calendar
   slot carries its state and reason, never the scheduler's error), and no
   id of anyone else. Unless you turn them on, it holds no comment and no
   name of a person who commented or follows you:

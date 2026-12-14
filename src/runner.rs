@@ -274,7 +274,17 @@ fn last_line(s: &str) -> String {
 /// An exclusive advisory lock on `<data>/locks/<name>.lock`, across threads
 /// and processes, released when dropped.
 pub struct FileLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for FileLock {
+    /// Unlock before the descriptor closes. A child another thread was
+    /// starting may hold a copy of it until it execs, and closing ours alone
+    /// would leave the lock held by that copy; an unlock releases it for
+    /// every copy.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl FileLock {
@@ -292,7 +302,7 @@ impl FileLock {
         let start = Instant::now();
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(FileLock { _file: file })),
+                Ok(()) => return Ok(Some(FileLock { file })),
                 Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
                     std::thread::sleep(Duration::from_millis(100))
                 }

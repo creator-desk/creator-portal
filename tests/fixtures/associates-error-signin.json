@@ -1,0 +1,1 @@
+{"error": {"code": "auth", "message": "Associates Central asks for a sign-in; run `amz-assoc auth login --profile example`", "reason": "signin_required", "remedy": "amz-assoc auth login --profile example"}}

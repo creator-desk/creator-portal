@@ -30,3 +30,8 @@ thread, how a send ends, every call) in that directory.
 without `--profile <NAME>`: `cli.sh` logs each call beside it and hands it,
 without the flag, to the script the test wrote for that profile
 (`tool-work`, `tool-home`).
+
+`associates-*.json` are invented `amz-assoc` documents (`associates-daily/v1`,
+`associates-items/v1`, `associates-status/v1`, and an exit-3 error) for a
+dummy store `examplestore-20`, with dummy products (`B00000000N`) and
+notices; none was captured from an account.

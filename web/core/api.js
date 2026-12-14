@@ -74,6 +74,7 @@ export const api = {
   art: () => once("art", () => call("/api/art")),
   sparks: (days = 7) => once(`sparks:${days}`, () => call(`/api/sparks?${q({ days })}`)),
   website: (days = 30) => once(`website:${days}`, () => call(`/api/website?${q({ days })}`)),
+  affiliate: (days = 30) => once(`affiliate:${days}`, () => call(`/api/affiliate?${q({ days })}`)),
   reception: (days = 30) => once(`reception:${days}`, () => call(`/api/reception?${q({ days })}`)),
   calendar: (from, to) => once(`calendar:${from}:${to}`, () => call(`/api/calendar?${q({ from, to })}`)),
   history: (platform, post) => once(`history:${platform}:${post}`, () => call(`/api/history?${q({ platform, post })}`)),

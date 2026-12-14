@@ -339,3 +339,6 @@
 .cp-site-wide { grid-column: 1 / -1; }
 .cp-site-more { margin: 4px 0 0; font-size: .84em; }
 .cp-site .cp-data + .cp-data { margin-top: 12px; }
+.cp-aff-notices { margin: 0; padding: 10px 14px 10px 30px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--cp-radius); font-size: .9em; display: grid; gap: 4px; }
+.cp-aff-runs summary { cursor: pointer; color: var(--text-2); font-size: .88em; }
+.cp-aff-runs .cp-data { margin-top: 8px; }

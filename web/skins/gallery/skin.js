@@ -4,6 +4,7 @@
 // other people's words are only ever text.
 
 import { websiteSection } from "../../core/website.js";
+import { affiliateSection } from "../../core/affiliate.js";
 import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
@@ -1102,6 +1103,7 @@ export function mount(root, ctx) {
         note.replaceChildren(icon("clock", 13), historyNote(rec));
         drawReception(body, rec, metric, fp);
         websiteSection(body, days, () => my === token);
+        affiliateSection(body, days, () => my === token);
       })
       .catch((e) => my === token && body.replaceChildren(failed("Reception", e)));
     return {

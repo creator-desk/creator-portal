@@ -48,6 +48,8 @@ export const api = {
   reception: (days = 30) => given("Reception", doc.reception?.[days]),
   /** The site's counts; null in a copy made before the Website source or with it off. */
   website: (days = 30) => Promise.resolve(doc.website?.[days] || null),
+  /** The Associates totals; null in a copy made before the Affiliate source or with it off. */
+  affiliate: (days = 30) => Promise.resolve(doc.affiliate?.[days] || null),
   calendar: (from, to) => given("The calendar", between(doc.calendar, from, to)),
   history: (platform, post) =>
     given("This post's history", doc.history?.[`${platform}:${post}`]).then((h) => ({ platform, post, days: doc.history_days, ...h })),

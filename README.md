@@ -19,7 +19,7 @@ Google.
 |---|---|---|
 | Content | Each design, every post of it on every platform, and each post's newest views, likes, comments, shares and saves with the age of the reading | the snapshot store, joined to designs by your publish ledgers, your calendar and links you make by hand |
 | Calendar | Each planned post against what went out, from evidence: posted (with its link and when it was found), planned, due, failed or not confirmed yet (with the reason), minutes early or late, and an unlinked post published near the planned time as a suggestion; each post nothing planned, on the day it went out; and when each platform and the scheduler were last checked | your plan's `calendar.yaml`, the store, and the posting scheduler's records |
-| Reception | One chart per count (followers, views, likes and the rest) across platforms: stacked into their sum, or as lines on one axis, or one platform alone on its own axis; totals by series and the median by posting hour; each with a table view. Below them, when it is set up, the brand site's visits and page views per day, its pages (a design's own page, `/d/<design>/`, by its title), where its visits came from (each platform, direct, the site itself, other sites) and its countries | the store only; the site's counts from Cloudflare Web Analytics, read by the hourly snapshot |
+| Reception | One chart per count (followers, views, likes and the rest) across platforms: stacked into their sum, or as lines on one axis, or one platform alone on its own axis; totals by series and the median by posting hour; each with a table view. Below them, when it is set up, the brand site's visits and page views per day, its pages (a design's own page, `/d/<design>/`, by its title), where its visits came from (each platform, direct, the site itself, other sites) and its countries; then, when `affiliate_profile` is set, the Amazon Associates clicks, items ordered and earnings per day and by product, with Amazon's notices | the store only; the site's counts from Cloudflare Web Analytics, read by the hourly snapshot; the Associates figures from `amz-assoc`, read by the hourly snapshot at most once a day |
 | Inbox | Comments waiting for an answer on every platform, a reply box with the platform tool's dry run, and a community watcher's recent events | each platform's `comments unanswered`, read fresh |
 | Divoom | Your level, points, experience to the next level and today's missions, and the gallery's running contest (its entries and artists, and how an entry is titled) with Divoom's announcements, each with the time it was read | copies the snapshot keeps from `pixoo community rewards`, `contest` and, with `phone_messages`, `messages` |
 | Playlists | Each playlist and custom page in your plan's order, its items' art and newest counts summed (with the oldest reading time), the account's own list as last read (what is missing from it and what it has besides), how big each cut between neighbours is, and a preview that holds each design and fades through dark to the next, with its tune or the playlist's soundtrack | your plan's `playlists.json`, the store, and copies kept by `playlists refresh` |
@@ -98,6 +98,51 @@ the old one at the next read, so two sites never add up; the store keeps 184
 days. A read that stops (a token to renew, a keychain to allow, a failure)
 is said through `alert_command` as the platforms' stops are, and when it
 reads again.
+
+## Affiliate
+
+The brand's Amazon Associates figures come from
+`amz-assoc`, a command-line tool for Amazon Associates. Amazon
+publishes no reporting API for Associates, so `amz-assoc` reads the Reports
+page in a minimized Chrome window on the owner's profile. Each call takes
+about 6 s. A read makes three calls in a row:
+
+- `report daily` for the last 90 local days: clicks, items ordered and
+  shipped, returns, revenue and earnings per day, stored by day and replaced
+  on each read, since Amazon's figures change as orders ship and return;
+- `report items` for the last 30 days: the figures by product;
+- `status`: Amazon's notices on the Associates home page (missing tax or
+  payment information, for example).
+
+The hourly snapshot reads at most once a day:
+
+| Last scheduled call today (`report daily`) | Next scheduled run |
+|---|---|
+| Read (exit 0) | Waits for tomorrow |
+| Exit 3: Amazon wants the owner to sign in again | Waits for tomorrow; the card keeps the last good figures and shows `amz-assoc`'s remedy |
+| Exit 1: Chrome missing, no display, or a window that stayed in sight | Waits for tomorrow |
+| Exit 5, "try later" | Tries again, at most 3 calls a day |
+| Exit 5, `report_endpoint`: Amazon's address changed | Waits until the `amz-assoc` program changes (a new build) |
+
+`creator-portal affiliate read` reads at once, whatever the table says. The
+portal never signs in. On exit 3 the owner runs the remedy
+(`amz-assoc auth login --profile <name>`), then `creator-portal affiliate
+read` or waits for the next day. Every call is logged with its exit code and
+reason in `affiliate-runs.jsonl` in the data directory. The section lists the
+latest calls under "Recent reads".
+
+The snapshot must run in the owner's login session (the LaunchAgent does),
+because a read needs a desktop. A changed address, or `amz-assoc` not
+installed, is said through `alert_command`. A sign-in is not, because Amazon
+may ask for one on most days.
+
+Setting it up: `creator-portal config set affiliate_profile <amz-assoc profile>`.
+`affiliate_program` names another program than `amz-assoc` on `PATH`. The
+store keeps 366 days. Figures of another store id or currency replace what is
+stored. The phone copy carries only the totals for 7, 30 and 90 days, and
+when they were read. An `affiliate.json` this build cannot use (a newer
+build's, or a damaged one) is set aside as `affiliate.json.unusable-<time>`
+and the card says so; the next read starts afresh.
 
 ## How it reads the platforms
 
@@ -614,6 +659,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | Key | What it is |
 |---|---|
 | `plan_dir` | A folder with `calendar.yaml`: dated entries, each a design with its series and a planned time per platform (`pixoo-studio-calendar/v1`). Name the copy your posting job reads: in another checkout the plan can be days behind |
+| `affiliate_profile`, `affiliate_program` | The `amz-assoc` profile whose Associates figures the Affiliate section shows (set, it turns the source on), and the program, `amz-assoc` by default (see "Affiliate") |
 | `website_account`, `website_host` | The Cloudflare account whose Web Analytics count the brand site, and the site's host. Both set turn on the Website section (see "The website") |
 | `scheduler_state` | The posting scheduler's state file (JSON with `posts` keyed `<platform>/<design>`: each send's state, error, post id and address, and `live` once the scheduler found the post on its platform). The calendar reads it as evidence, and its addresses join a post sent under another id (TikTok, through Buffer). A path that cannot be read is a warning, never "nothing sent" |
 | `ledgers` | Publish ledgers (`ledger add`): JSON whose top-level keys are design slugs, with post ids under a key you name, at any depth |
@@ -679,13 +725,15 @@ any later ledger or calendar entry for the post outranks it.
 | Command | What it does |
 |---|---|
 | `serve [--port N] [--writes] [--open]` | The web portal |
-| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour, and the website's last 30 days when it is set up (at most once an hour). `--platform website` reads only the site |
+| `snapshot [--scheduled] [--again] [--platform P]` | Read every platform and store this hour, and the website's last 30 days when it is set up (at most once an hour). `--platform website` reads only the site. With `affiliate_profile` set, a `--scheduled` run also reads the Amazon Associates figures, at most once a day; `--platform affiliate` reads them now |
 | `status` | Each platform's profile, state, last good reading and any hold; the schedule; what the reads beyond Divoom's posts cost in the last 24 hours and when they run next; whether alerts can be sent |
 | `designs`, `posts [--platform P] [--unjoined]` | The content view |
 | `history <platform> <post>` | One post's counts at every stored hour, gaps included |
 | `reception [--days N]` | The reception view's numbers |
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (at the screen: a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
+| `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
+| `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
 | `people` | The People view's document |
@@ -716,7 +764,7 @@ Every command takes `--json` and prints one document tagged
 |---|---|
 | 0 | ok |
 | 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet |
-| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`) |
+| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`) |
 | 4 | not found |
 | 5 | upstream (a platform that has blocked the app among them), or a reply whose fate is unknown |
 | 6 | confirmation needed |

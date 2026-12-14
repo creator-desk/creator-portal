@@ -44,6 +44,7 @@ macro_rules! assets {
 }
 const ASSETS: &[(&str, &str)] = assets![
     "/app.js",
+    "/core/affiliate.js",
     "/core/api.js",
     "/core/art.js",
     "/core/charts.js",
@@ -475,6 +476,14 @@ fn get_api(state: &State, path: &str, q: &HashMap<String, String>) -> Result<Val
                 .unwrap_or(30)
                 .clamp(1, crate::website::KEEP_DAYS);
             serde_json::to_value(crate::website::view(&cfg, &store, days)?).unwrap()
+        }
+        "/api/affiliate" => {
+            let days = q
+                .get("days")
+                .and_then(|d| d.parse::<i64>().ok())
+                .unwrap_or(30)
+                .clamp(1, crate::affiliate::KEEP_DAYS);
+            serde_json::to_value(crate::affiliate::view(&cfg, &store, days)?).unwrap()
         }
         "/api/sparks" => {
             let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);

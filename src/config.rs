@@ -95,6 +95,13 @@ pub struct Config {
     pub website_account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub website_host: Option<String>,
+    /// The `amz-assoc` profile whose Amazon Associates figures the
+    /// Affiliate section shows; set, it turns the source on. The program
+    /// is `amz-assoc` on `PATH` unless `affiliate_program` names another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affiliate_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affiliate_program: Option<String>,
     /// An events log another watcher writes (one line per event), shown
     /// beside the inbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,7 +207,7 @@ pub const DEFAULT_POST_LIMIT: u32 = 200;
 pub const META_EVERY: u32 = 6;
 
 /// The keys `config set` takes.
-pub const KEYS: &str = "plan_dir, scheduler_state, website_account, website_host, watcher_log, watcher_state, watcher_stats, watcher_platform, \
+pub const KEYS: &str = "plan_dir, scheduler_state, website_account, website_host, affiliate_profile, affiliate_program, watcher_log, watcher_state, watcher_stats, watcher_platform, \
                         port, post_limit, read_every, profile.<platform>, art, art_face, playlists, playlist_library, flow_tool, \
                         pixoo, phone_drive, alert_command, alert_blocks, \
                         followers_command, followers_blocks, followers_hour, \
@@ -362,6 +369,8 @@ impl Config {
             "scheduler_state" => self.scheduler_state = text(value),
             "website_account" => self.website_account = text(value),
             "website_host" => self.website_host = text(value),
+            "affiliate_profile" => self.affiliate_profile = text(value),
+            "affiliate_program" => self.affiliate_program = text(value),
             "watcher_state" => self.watcher_state = text(value),
             "watcher_stats" => self.watcher_stats = text(value),
             "watcher_platform" => self.watcher_platform = text(value),
