@@ -350,3 +350,19 @@ test("each build of different files is a new version, so phones fetch it again",
   assert.ok(version(site));
   assert.notEqual(version(site), version(join(tmp, "unset")), "another client ID, another index.html");
 });
+
+test("the phone's Health pill shows an old copy's reading as old, never as healthy", async () => {
+  const health = await import(pathToFileURL(join(site, "core", "health.js")));
+  const at = "2026-12-10T12:00:00Z";
+  const ok = { ok: true, line: "All jobs healthy", checked_at: at, jobs: [], stops: [] };
+  const now = Date.parse(at);
+  assert.deepEqual(health.summary(ok, now + 60e3), { tone: "good", words: "Jobs healthy" });
+  const old = health.summary(ok, now + health.PHONE_STALE_MS + 60e3);
+  assert.equal(old.tone, "neutral");
+  assert.equal(old.stale, true);
+  assert.match(old.words, /^Health as of /);
+  const bad = { ok: false, line: "x overdue", checked_at: at, jobs: ["x overdue"], stops: ["notify (posting scheduler)"] };
+  assert.deepEqual(health.summary(bad, now), { tone: "critical", words: "1 job needs attention, 1 stop" });
+  const blind = { ok: false, partial: true, line: "Could not check everything", checked_at: at, jobs: [], stops: [] };
+  assert.deepEqual(health.summary(blind, now), { tone: "neutral", words: "Could not check" });
+});

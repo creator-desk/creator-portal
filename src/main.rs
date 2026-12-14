@@ -15,6 +15,7 @@ mod art;
 mod config;
 mod extra;
 mod followers;
+mod health;
 mod import;
 mod inbox;
 mod kept;
@@ -194,6 +195,9 @@ enum Command {
     /// The brand's Amazon Associates figures (`amz-assoc`): clicks, items
     /// ordered and earnings per day, and items by product.
     Affiliate(AffiliateArgs),
+    /// Whether the background jobs run, and the stops each source keeps
+    /// open. Read-only: one `launchctl list`, one `ps`, and small files.
+    Health,
     /// Print a shell completion script.
     Completions { shell: Shell },
     /// Machine-readable capability discovery (cli-info/v1).
@@ -573,6 +577,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                             "; the next scheduled run tells it again"
                         };
                         eprintln!("warning: alert: {e}{again}");
+                    }
+                }
+                if let Some(s) = &r.health {
+                    if s.sent {
+                        println!("health alert sent: {} incident(s)", s.events.len());
+                    }
+                    if let Some(e) = &s.error {
+                        eprintln!("warning: health alert: {e}");
                     }
                 }
                 if let Some(f) = &r.followers {
@@ -1163,6 +1175,38 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             });
             Ok(())
         }
+        Command::Health => {
+            let cfg = config::load(cfg_path)?;
+            let store = open_store()?;
+            let h = health::check(&cfg, &store);
+            let mut v = to_value(&h);
+            v["schema"] = json!(health::SCHEMA);
+            output::emit(json_mode, health::SCHEMA, v, |_| {
+                println!("{}", h.line);
+                let rows: Vec<Value> = h
+                    .jobs
+                    .iter()
+                    .map(|j| {
+                        json!({"name": j.name, "label": j.label, "state": j.state,
+                               "last_run": j.last_run, "last_exit": j.last_exit, "detail": j.detail})
+                    })
+                    .collect();
+                output::table(&rows);
+                for s in &h.stops {
+                    let told = s
+                        .told_by
+                        .as_deref()
+                        .map_or("told by these alerts".to_string(), |t| {
+                            format!("told by {t}")
+                        });
+                    println!("stop: {} ({}): {} [{told}]", s.what, s.source, s.why);
+                }
+                for p in &h.problems {
+                    eprintln!("could not check: {p}");
+                }
+            });
+            Ok(())
+        }
         Command::Affiliate(a) => {
             let cfg = config::load(cfg_path)?;
             let store = open_store()?;
@@ -1272,6 +1316,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "ledger",
                     "website",
                     "affiliate",
+                    "health",
                 ],
             )
             .with_build(pk_cli_core::build_info!());
@@ -1405,7 +1450,20 @@ fn publish_cmd(cli: &Cli, a: &PublishArgs) -> Result<(), CliError> {
         }
         (None, None) => {
             let store = Store::open(&data)?;
-            said(&publish::publish(&cfg, &store, &data, a.scheduled)?);
+            let published = publish::publish(&cfg, &store, &data, a.scheduled);
+            // The other hourly job checks the jobs too, so a stopped
+            // snapshot is still told. Its words go to the job's log.
+            if a.scheduled {
+                if let Some(s) = health::after_run(&cfg, &store) {
+                    if s.sent {
+                        eprintln!("health alert sent: {} incident(s)", s.events.len());
+                    }
+                    if let Some(e) = &s.error {
+                        eprintln!("warning: health alert: {e}");
+                    }
+                }
+            }
+            said(&published?);
             Ok(())
         }
     }

@@ -138,7 +138,7 @@ pub fn events(told: &Told, results: &[PlatformResult]) -> Vec<Event> {
 }
 
 /// The words the portal's pages use for a state.
-fn label(state: &str) -> &str {
+pub(crate) fn label(state: &str) -> &str {
     match state {
         "ok" => "reads again",
         "held" => "Held for you",
@@ -526,6 +526,35 @@ pub fn after_run(
         sent,
         error,
     })
+}
+
+/// Send `text` (and `blocks`, when the cards are on) through the alert
+/// command as a scheduled run may: only the build allowed at the screen,
+/// and after a timeout none until it runs there again. `Ok(None)` when no
+/// command is set; `Ok(Some(notes))` once it has gone.
+pub(crate) fn send_unattended(
+    cfg: &Config,
+    store: &Store,
+    text: &str,
+    blocks: Option<&Value>,
+) -> Result<Option<Vec<String>>, String> {
+    let path = match unattended(cfg, store)? {
+        Some(p) => p,
+        None => return Ok(None),
+    };
+    let blocks = blocks.filter(|_| cfg.alert_blocks);
+    match call(&path, &cfg.alert_command[1..], text, blocks, &store.dir) {
+        Ok(skipped) => Ok(Some(skipped.into_iter().collect())),
+        Err((why, timed_out)) => {
+            if timed_out {
+                let _ = store.forget_binary(BINARY_KEY);
+                return Err(format!(
+                    "{why}; scheduled runs send no alert until `creator-portal alert` runs at the screen"
+                ));
+            }
+            Err(why)
+        }
+    }
 }
 
 /// `creator-portal alert`, at the screen: send `text` now, and once it

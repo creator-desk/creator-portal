@@ -129,14 +129,17 @@ export function dialog({ title, body, actions = [], cls = "" }) {
   d.append(
     h("div", { class: "cp-dialog-head" }, h("h2", {}, title), h("button", { type: "button", class: "cp-icon-btn", "aria-label": "Close", onclick: close }, icon(ICONS.close))),
     h("div", { class: "cp-dialog-body" }, body),
-    actions.length
-      ? h(
-          "div",
-          { class: "cp-dialog-actions" },
-          actions.map((a) => h("button", { type: "button", class: a.primary ? "cp-primary" : "", onclick: () => a.onclick(close, d) }, a.label)),
-        )
-      : null,
   );
+  // A dialog with nothing to choose has no row of buttons (append would
+  // write a null as text).
+  if (actions.length)
+    d.append(
+      h(
+        "div",
+        { class: "cp-dialog-actions" },
+        actions.map((a) => h("button", { type: "button", class: a.primary ? "cp-primary" : "", onclick: () => a.onclick(close, d) }, a.label)),
+      ),
+    );
   d.addEventListener("close", () => d.remove());
   document.body.append(d);
   d.showModal();

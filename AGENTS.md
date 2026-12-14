@@ -14,6 +14,7 @@ why it is built this way; read it first.
 | `src/profile.rs` | The profile each platform's tool is given: its refusals (state `profile`), and whether it is the account stored (state `account`) |
 | `src/store.rs` | The SQLite store: migrations, backups, runs, posts, counts, accounts, holds, links, reply attempts |
 | `src/website.rs` | The brand site's visits from Cloudflare Web Analytics: the GraphQL read, the keychain token read with dialogs off on scheduled runs, `website.json`, the stored days and the `website` view |
+| `src/health.rs` | The Health card: launchd jobs (`launchctl list`, `ps`, `sysctl` wake and boot times, heartbeat files), the sources' open stops, the line for the phone, and the once-per-incident alerts (`health-told.json`) |
 | `src/affiliate.rs` | The Amazon Associates figures through `amz-assoc`: the once-a-day rule by exit code and `error.reason`, the three calls and their log (`affiliate-runs.jsonl`), `affiliate.json`, the stored days, the `affiliate` view and its phone copy (totals only) |
 | `src/snapshot.rs` | One hourly snapshot and the rules that keep a scheduled run from raising a dialog |
 | `src/alert.rs` | A scheduled run's stops and returns, sent once through the configured alert tool; the checked, unattended call that `followers.rs` also makes |

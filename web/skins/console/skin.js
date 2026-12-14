@@ -6,6 +6,7 @@
 
 import { websiteSection } from "../../core/website.js";
 import { affiliateSection } from "../../core/affiliate.js";
+import { healthPill } from "../../core/health.js";
 import { h, icon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, under, VIEWS as SHOWN } from "../../core/router.js";
@@ -1672,7 +1673,7 @@ export function mount(root, ctx) {
   const main = h(
     "div",
     { class: "main" },
-    h("header", { class: "topbar" }, el.crumbs, h("div", { class: "topbar-right" }, el.range, el.asof, refreshButton(() => CTX.reload()))),
+    h("header", { class: "topbar" }, el.crumbs, h("div", { class: "topbar-right" }, el.range, el.asof, healthPill(), refreshButton(() => CTX.reload()))),
     el.view,
   );
   root.append(h("div", { class: "cs-app" }, sidebar, main), el.scrim, el.drawer, el.palette);

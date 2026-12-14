@@ -4,6 +4,7 @@
 
 import { websiteSection } from "../../core/website.js";
 import { affiliateSection } from "../../core/affiliate.js";
+import { healthPill } from "../../core/health.js";
 import { h, append, reducedMotion } from "../../core/dom.js";
 import { api, forget, artUrl, PHONE } from "../../core/api.js";
 import { PLATFORMS, METRICS, SLOT_STATES, pname, pcolor, fmt, compact, count, isNum, isStale, DASH, ago, when, hourLabel, cap, plural, now, paceOf, paceOfAll } from "../../core/format.js";
@@ -1081,7 +1082,7 @@ export function mount(root, ctx) {
     { class: "pn-top" },
     h("a", { class: "pn-brand", href: href({ view: "content" }) }, h("span", { class: "pn-logo" }, logo()), h("span", { class: "pn-brand-name" }, "Creator portal")),
     h("nav", { class: "pn-tabs", "aria-label": "Views" }, tabsEls),
-    h("div", { class: "pn-actions" }, modeEl, skinSwitch({ label: false }), themeSwitch(), refreshButton(ctx.reload)),
+    h("div", { class: "pn-actions" }, healthPill(), modeEl, skinSwitch({ label: false }), themeSwitch(), refreshButton(ctx.reload)),
   );
   add(root, h("div", { class: "pn" }, skip, top, channelsEl, mainEl));
 

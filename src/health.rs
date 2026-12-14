@@ -1,0 +1,1196 @@
+//! Health: whether the background jobs run, and what is stopped.
+//!
+//! One look at the launchd jobs the portal depends on: its own (the
+//! snapshot, the phone copy's upload, the page server, each when its plist
+//! is installed) and any others `health_jobs` names. A job on a schedule is
+//! overdue once twice its interval has passed since it last ran (its
+//! heartbeat file's change time), counted from the later of that run and
+//! the Mac's last wake or start, so a Mac that slept is not a job that
+//! stopped. A job kept running is down when launchd has no process for it.
+//! Beside the jobs, the stops each source keeps open: the posting
+//! scheduler's, the community watcher's, and the portal's own platforms,
+//! website and Amazon Associates read.
+//!
+//! Everything here is read: one `launchctl list`, one `ps`, two `sysctl`
+//! reads and a few small files. None of them can raise a dialog.
+//!
+//! A scheduled snapshot or upload tells the owner through `alert_command`
+//! when a job turns overdue or down, or a stop appears that no other alert
+//! tells (the scheduler and the watcher send their own stops, and the
+//! snapshot its platforms'), once per incident, and once more when it
+//! clears. Each run checks the others, so either hourly job notices the
+//! other one stopping.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use pk_cli_core::CliError;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::config::{self, Config};
+use crate::kept;
+use crate::runner::{self, FileLock, Raw};
+use crate::store::{self, Store};
+
+pub const SCHEMA: &str = "creator-portal-health/v1";
+const TOLD_FILE: &str = "health-told.json";
+const TOLD_SCHEMA: &str = "creator-portal-health-told/v1";
+/// Each probe's limit: launchctl and ps answer in milliseconds.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The least a scheduled run may last before it counts as stuck: a pass
+/// that uploads a video takes minutes.
+const STUCK_FLOOR_SECS: i64 = 3600;
+/// The most of a source's own words a stop or an alert quotes.
+const WHY_CHARS: usize = 300;
+
+/// A job to watch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub label: String,
+    pub name: String,
+    /// Minutes between runs; none for a job kept running.
+    pub every_minutes: Option<u32>,
+    pub heartbeat: Option<PathBuf>,
+}
+
+/// The portal's own jobs whose plists are installed, then `health_jobs`
+/// (one of those with the same label replaces the portal's).
+pub fn jobs(cfg: &Config, data: &Path) -> Vec<Job> {
+    let agents = crate::paths::home()
+        .map(|h| h.join("Library/LaunchAgents"))
+        .ok();
+    // Tests watch only the jobs they name, never this Mac's.
+    let installed = |label: &str| {
+        !cfg!(test)
+            && agents
+                .as_ref()
+                .is_some_and(|d| d.join(format!("{label}.plist")).exists())
+    };
+    let logs = crate::paths::logs(data);
+    let own = [
+        (
+            crate::schedule::SNAPSHOT.label,
+            "Portal snapshot",
+            Some(60),
+            Some("snapshot.log"),
+        ),
+        (
+            crate::schedule::PUBLISH.label,
+            "Phone copy upload",
+            Some(60),
+            Some("publish.log"),
+        ),
+        (crate::schedule::SERVE_LABEL, "Portal server", None, None),
+    ];
+    let mut out: Vec<Job> = own
+        .into_iter()
+        .filter(|(label, ..)| installed(label))
+        .map(|(label, name, every, log)| Job {
+            label: label.into(),
+            name: name.into(),
+            every_minutes: every,
+            heartbeat: log.map(|l| logs.join(l)),
+        })
+        .collect();
+    with_configured(&mut out, &cfg.health_jobs);
+    out
+}
+
+fn with_configured(out: &mut Vec<Job>, configured: &[config::HealthJob]) {
+    for j in configured {
+        let job = Job {
+            label: j.label.clone(),
+            name: name_of(&j.label),
+            every_minutes: j.every_minutes,
+            heartbeat: config::path(&j.heartbeat),
+        };
+        match out.iter_mut().find(|o| o.label == j.label) {
+            Some(o) => {
+                *o = Job {
+                    name: o.name.clone(),
+                    ..job
+                }
+            }
+            None => out.push(job),
+        }
+    }
+}
+
+/// A label's last part: `com.example.pixoo-scheduler` is `pixoo-scheduler`.
+fn name_of(label: &str) -> String {
+    label.rsplit('.').next().unwrap_or(label).to_string()
+}
+
+/// What launchd and the kernel said.
+#[derive(Debug, Clone, Default)]
+pub struct Launchd {
+    /// By label, each job launchd has loaded: its process, and the last
+    /// exit status (negative: the signal that ended it).
+    pub loaded: HashMap<String, (Option<u32>, Option<i64>)>,
+    /// By process, seconds since it started.
+    pub up: HashMap<u32, u64>,
+    /// The later of the Mac's last wake and its start.
+    pub awake_since: Option<Timestamp>,
+    pub problems: Vec<String>,
+}
+
+fn output(program: &str, args: &[&str]) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    match runner::run_raw(Path::new(program), &args, PROBE_TIMEOUT) {
+        Raw::Exited {
+            code: Some(0),
+            stdout,
+            ..
+        } => Ok(stdout),
+        Raw::Exited { code, stderr, .. } => Err(format!(
+            "{program} exited {}: {}",
+            code.map_or("on a signal".into(), |c| c.to_string()),
+            stderr.trim()
+        )),
+        Raw::TimedOut(d) => Err(format!("{program} gave no answer in {} s", d.as_secs())),
+        Raw::Missing(p) => Err(format!("{p} is not installed")),
+        Raw::CouldNotStart(e) => Err(format!("{program} could not start: {e}")),
+    }
+}
+
+/// Ask launchd, ps and the kernel.
+pub fn probe() -> Launchd {
+    let mut l = Launchd::default();
+    match output("/bin/launchctl", &["list"]) {
+        Ok(text) => l.loaded = parse_list(&text),
+        Err(e) => l.problems.push(e),
+    }
+    let pids: Vec<String> = l
+        .loaded
+        .values()
+        .filter_map(|(pid, _)| pid.map(|p| p.to_string()))
+        .collect();
+    if !pids.is_empty() {
+        match output("/bin/ps", &["-o", "pid=,etime=", "-p", &pids.join(",")]) {
+            Ok(text) => l.up = parse_ps(&text),
+            // ps exits 1 when one of the processes has just ended.
+            Err(e) if e.contains("exited 1") => {}
+            Err(e) => l.problems.push(e),
+        }
+    }
+    let times: Vec<Timestamp> = ["kern.waketime", "kern.boottime"]
+        .iter()
+        .filter_map(|k| output("/usr/sbin/sysctl", &["-n", k]).ok())
+        .filter_map(|t| parse_kern_time(&t))
+        .collect();
+    l.awake_since = times.into_iter().max();
+    l
+}
+
+/// `launchctl list`: `PID\tStatus\tLabel` rows, `-` for no process.
+pub fn parse_list(text: &str) -> HashMap<String, (Option<u32>, Option<i64>)> {
+    text.lines()
+        .skip_while(|l| l.starts_with("PID"))
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            let (pid, status, label) = (f.next()?, f.next()?, f.next()?);
+            Some((
+                label.trim().to_string(),
+                (pid.trim().parse().ok(), status.trim().parse().ok()),
+            ))
+        })
+        .collect()
+}
+
+/// `ps -o pid=,etime=`: elapsed as `[[dd-]hh:]mm:ss`.
+pub fn parse_ps(text: &str) -> HashMap<u32, u64> {
+    text.lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let pid = f.next()?.parse().ok()?;
+            Some((pid, parse_etime(f.next()?)?))
+        })
+        .collect()
+}
+
+pub fn parse_etime(s: &str) -> Option<u64> {
+    let (days, rest) = match s.split_once('-') {
+        Some((d, r)) => (d.parse::<u64>().ok()?, r),
+        None => (0, s),
+    };
+    let parts: Vec<u64> = rest
+        .split(':')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let (h, m, sec) = match parts[..] {
+        [m, s] => (0, m, s),
+        [h, m, s] => (h, m, s),
+        _ => return None,
+    };
+    Some(((days * 24 + h) * 60 + m) * 60 + sec)
+}
+
+/// `sysctl -n kern.waketime`: `{ sec = <seconds>, usec = <micros> } <date>`.
+pub fn parse_kern_time(text: &str) -> Option<Timestamp> {
+    let sec: i64 = text
+        .split("sec = ")
+        .nth(1)?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()?;
+    (sec > 0)
+        .then(|| Timestamp::from_second(sec).ok())
+        .flatten()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobHealth {
+    pub label: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub every_minutes: Option<u32>,
+    /// `ok`, `running` (a scheduled job in its run now), `overdue`, `down`
+    /// (a job kept running has no process), `unloaded` (launchd has not
+    /// loaded it), `exit` (its last run ended with an error), or `unknown`
+    /// (no heartbeat to tell its last run by).
+    pub state: String,
+    /// Red: overdue, down or unloaded.
+    pub bad: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub up_since: Option<String>,
+    /// The last exit status launchd kept (negative: the signal).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_exit: Option<i64>,
+    pub detail: String,
+}
+
+/// A stop a source keeps open until a person clears it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Stop {
+    pub key: String,
+    /// `scheduler`, `watcher`, `portal`, `website` or `affiliate`.
+    pub source: String,
+    /// What is stopped: a platform, a scope, the read.
+    pub what: String,
+    pub why: String,
+    /// The command that clears it, when the source names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+    /// Whose alert tells it: none when these alerts do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub told_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Health {
+    pub checked_at: String,
+    /// Everything was checked, no job is red, and no stop is open.
+    pub ok: bool,
+    /// Something could not be checked (launchd did not answer, a state
+    /// file did not read): `problems` says what.
+    pub partial: bool,
+    /// One line for the phone: "All jobs healthy", or what is not.
+    pub line: String,
+    pub jobs: Vec<JobHealth>,
+    pub stops: Vec<Stop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awake_since: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+}
+
+fn local_time(t: Timestamp) -> String {
+    t.to_zoned(jiff::tz::TimeZone::system())
+        .strftime("%b %-d %H:%M")
+        .to_string()
+}
+
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s < 90 => format!("{s} s"),
+        s if s < 90 * 60 => format!("{} min", s / 60),
+        s if s < 48 * 3600 => format!("{} h", s / 3600),
+        s => format!("{} days", s / 86400),
+    }
+}
+
+fn every_words(m: u32) -> String {
+    match m {
+        m if m % 60 == 0 && m >= 60 => match m / 60 {
+            1 => "every hour".into(),
+            h => format!("every {h} hours"),
+        },
+        m => format!("every {m} min"),
+    }
+}
+
+fn modified(p: &Path) -> Option<Timestamp> {
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    Timestamp::try_from(t).ok()
+}
+
+fn one(job: &Job, l: &Launchd, now: Timestamp) -> JobHealth {
+    let mut h = JobHealth {
+        label: job.label.clone(),
+        name: job.name.clone(),
+        every_minutes: job.every_minutes,
+        state: "ok".into(),
+        bad: false,
+        last_run: None,
+        up_since: None,
+        last_exit: None,
+        detail: String::new(),
+    };
+    let set = |h: &mut JobHealth, state: &str, detail: String| {
+        h.state = state.into();
+        h.bad = matches!(state, "overdue" | "stuck" | "down" | "unloaded");
+        h.detail = detail;
+    };
+    let Some(&(pid, status)) = l.loaded.get(&job.label) else {
+        if l.problems.iter().any(|p| p.contains("launchctl")) {
+            set(&mut h, "unknown", "launchd could not be asked".into());
+        } else {
+            set(&mut h, "unloaded", "launchd has not loaded it".into());
+        }
+        return h;
+    };
+    h.last_exit = status;
+    let started = pid
+        .and_then(|p| l.up.get(&p))
+        .map(|s| now - jiff::SignedDuration::from_secs(*s as i64));
+    h.up_since = started.map(store::stamp);
+    let exit_words = |s: i64| {
+        if s < 0 {
+            format!("its last run ended on signal {}", -s)
+        } else {
+            format!("its last run exited {s}")
+        }
+    };
+    let Some(every) = job.every_minutes else {
+        match pid {
+            None => set(
+                &mut h,
+                "down",
+                match status {
+                    Some(s) if s != 0 => format!("not running; {}", exit_words(s)),
+                    _ => "not running".into(),
+                },
+            ),
+            Some(_) => {
+                let since = started.map(|t| format!("running since {}", local_time(t)));
+                set(&mut h, "ok", since.unwrap_or_else(|| "running".into()));
+            }
+        }
+        return h;
+    };
+    let last = job.heartbeat.as_deref().and_then(modified);
+    h.last_run = last.map(store::stamp);
+    if pid.is_some() {
+        // A run that outlasts twice its interval, and an hour, is stuck:
+        // launchd starts no other while it lives.
+        let limit = (i64::from(every) * 120).max(STUCK_FLOOR_SECS);
+        match started {
+            Some(t) if now.duration_since(t).as_secs() > limit => set(
+                &mut h,
+                "stuck",
+                format!(
+                    "running since {}, {}; it runs {}",
+                    local_time(t),
+                    ago(now.duration_since(t).as_secs()),
+                    every_words(every)
+                ),
+            ),
+            _ => set(&mut h, "running", "running now".into()),
+        }
+        return h;
+    }
+    let pace = every_words(every);
+    if job.heartbeat.is_none() {
+        let detail = format!("no heartbeat file to tell its last run by; it runs {pace}");
+        set(&mut h, "unknown", detail);
+        return h;
+    }
+    let since = match (last, l.awake_since) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    let last_words = last.map_or("no run recorded".to_string(), |t| {
+        format!(
+            "last ran {}, {} ago",
+            local_time(t),
+            ago(now.duration_since(t).as_secs())
+        )
+    });
+    match since {
+        Some(s) if now.duration_since(s).as_secs() > i64::from(every) * 120 => {
+            set(&mut h, "overdue", format!("{last_words}; it runs {pace}"))
+        }
+        None => set(
+            &mut h,
+            "unknown",
+            format!("no heartbeat file to tell its last run by; it runs {pace}"),
+        ),
+        _ => match status {
+            Some(s) if s != 0 => set(&mut h, "exit", format!("{last_words}; {}", exit_words(s))),
+            _ => set(&mut h, "ok", format!("{last_words}; it runs {pace}")),
+        },
+    }
+    h
+}
+
+fn clip(s: &str) -> String {
+    let s = s.trim();
+    if s.chars().count() <= WHY_CHARS {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(WHY_CHARS).collect();
+        t.push('…');
+        t
+    }
+}
+
+/// The scope of the scheduler's own alerts in its state file: while it
+/// is stopped, the scheduler can tell nothing, so these alerts tell it.
+const SCHEDULER_ALERTS_SCOPE: &str = "notify";
+
+/// The scheduler's open stops, through its state file's reader.
+fn scheduler_stops(cfg: &Config, problems: &mut Vec<String>) -> Vec<Stop> {
+    let Some(path) = config::path(&cfg.scheduler_state).filter(|p| p.exists()) else {
+        return vec![];
+    };
+    let log = match crate::sent::load(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            problems.push(e.to_string());
+            return vec![];
+        }
+    };
+    log.stopped
+        .into_iter()
+        .map(|(scope, why)| Stop {
+            key: format!("scheduler:{scope}"),
+            source: "scheduler".into(),
+            told_by: (scope != SCHEDULER_ALERTS_SCOPE).then(|| "the scheduler's own alert".into()),
+            what: scope,
+            why: clip(&why),
+            remedy: None,
+        })
+        .collect()
+}
+
+fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<Stop> {
+    let mut out = Vec::new();
+    match crate::views::status(cfg, store) {
+        Ok(list) => {
+            for p in list.into_iter().filter(|p| crate::alert::stopped(&p.state)) {
+                out.push(Stop {
+                    key: format!("portal:{}:{}", p.platform, p.state),
+                    source: "portal".into(),
+                    what: crate::alert::display_name(&p.platform),
+                    why: clip(&format!(
+                        "{}{}",
+                        crate::alert::label(&p.state),
+                        p.detail.map(|d| format!(": {d}")).unwrap_or_default()
+                    )),
+                    remedy: None,
+                    told_by: Some("the snapshot's own alert".into()),
+                });
+            }
+        }
+        Err(e) => problems.push(format!("the platforms' states: {e}")),
+    }
+    if crate::website::configured(cfg).is_some() {
+        let w = crate::website::last(&store.dir);
+        if matches!(w.state.as_str(), "token" | "allow" | "failed") {
+            out.push(Stop {
+                key: format!("website:{}", w.state),
+                source: "website".into(),
+                what: "Website".into(),
+                why: clip(w.problem.as_deref().unwrap_or(&w.state)),
+                remedy: Some("creator-portal website read".into()),
+                told_by: Some("the snapshot's own alert".into()),
+            });
+        }
+    }
+    if crate::affiliate::configured(cfg).is_some() {
+        let a = crate::affiliate::last(&store.dir);
+        let told = match a.state.as_str() {
+            // A sign-in Amazon asks for is told by no other alert.
+            "signin" => Some(None),
+            "endpoint" | "missing" => Some(Some("the snapshot's own alert".to_string())),
+            _ => None,
+        };
+        if let Some(told_by) = told {
+            out.push(Stop {
+                key: format!("affiliate:{}", a.state),
+                source: "affiliate".into(),
+                what: "Amazon Associates".into(),
+                why: clip(a.problem.as_deref().unwrap_or(&a.state)),
+                remedy: a.remedy.clone(),
+                told_by,
+            });
+        }
+    }
+    out
+}
+
+/// Check now.
+pub fn check(cfg: &Config, store: &Store) -> Health {
+    let jobs = jobs(cfg, &store.dir);
+    // Tests never ask this Mac's launchd.
+    let l = if cfg!(test) {
+        Launchd::default()
+    } else {
+        probe()
+    };
+    check_with(cfg, store, &jobs, &l, Timestamp::now())
+}
+
+pub fn check_with(
+    cfg: &Config,
+    store: &Store,
+    jobs: &[Job],
+    l: &Launchd,
+    now: Timestamp,
+) -> Health {
+    let jobs: Vec<JobHealth> = jobs.iter().map(|j| one(j, l, now)).collect();
+    let mut problems = l.problems.clone();
+    let mut stops = scheduler_stops(cfg, &mut problems);
+    let w = crate::watcher::read(cfg);
+    if let Some(why) = w.stopped {
+        stops.push(Stop {
+            key: "watcher".into(),
+            source: "watcher".into(),
+            what: "community watcher".into(),
+            why: clip(&why),
+            remedy: None,
+            told_by: Some("the watcher's own alert".into()),
+        });
+    }
+    stops.extend(portal_stops(cfg, store, &mut problems));
+    let bad: Vec<String> = jobs
+        .iter()
+        .filter(|j| j.bad)
+        .map(|j| format!("{} {}", j.name, state_words(&j.state)))
+        .collect();
+    // A check that could not see everything is never a clean bill.
+    let partial = !problems.is_empty();
+    let mut line = match (bad.is_empty(), stops.len()) {
+        (true, 0) if partial => "Could not check everything".to_string(),
+        (true, 0) => "All jobs healthy".to_string(),
+        (true, n) if partial => stops_words(n, &stops),
+        (true, n) => format!("All jobs running; {}", stops_words(n, &stops)),
+        (false, 0) => bad.join(", "),
+        (false, n) => format!("{}; {}", bad.join(", "), stops_words(n, &stops)),
+    };
+    if partial && !(bad.is_empty() && stops.is_empty()) {
+        line.push_str("; could not check everything");
+    }
+    Health {
+        checked_at: store::stamp(now),
+        ok: !partial && bad.is_empty() && stops.is_empty(),
+        partial,
+        line,
+        jobs,
+        stops,
+        awake_since: l.awake_since.map(store::stamp),
+        problems,
+    }
+}
+
+fn source_words(source: &str) -> &str {
+    match source {
+        "scheduler" => "posting scheduler",
+        "watcher" => "community watcher",
+        "portal" => "portal snapshot",
+        "website" => "website read",
+        "affiliate" => "affiliate read",
+        s => s,
+    }
+}
+
+fn state_words(state: &str) -> &str {
+    match state {
+        "overdue" => "overdue",
+        "stuck" => "stuck",
+        "down" => "not running",
+        "unloaded" => "not loaded",
+        s => s,
+    }
+}
+
+fn stops_words(n: usize, stops: &[Stop]) -> String {
+    match stops {
+        [one] => format!("1 open stop ({})", one.what),
+        _ => format!("{n} open stops"),
+    }
+}
+
+/// What the alerts last told, by incident.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Told {
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default)]
+    told: BTreeMap<String, String>,
+}
+
+/// One incident in an alert.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Event {
+    pub key: String,
+    pub text: String,
+    /// It was told before and has ended.
+    pub cleared: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Sent {
+    pub events: Vec<Event>,
+    pub sent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The incidents these alerts tell, by key: each red job, and each stop no
+/// other alert tells.
+pub fn incidents(h: &Health) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for j in h.jobs.iter().filter(|j| j.bad) {
+        out.insert(
+            format!("job:{}", j.label),
+            format!(
+                "{} ({}) is {}: {}",
+                j.name,
+                j.label,
+                state_words(&j.state),
+                j.detail
+            ),
+        );
+    }
+    for s in h.stops.iter().filter(|s| s.told_by.is_none()) {
+        let remedy = s
+            .remedy
+            .as_ref()
+            .map(|r| format!(". At the screen: `{r}`"))
+            .unwrap_or_default();
+        out.insert(
+            s.key.clone(),
+            format!("{} stopped: {}{remedy}", s.what, s.why),
+        );
+    }
+    out
+}
+
+/// The news against what was told: each incident not yet told, then each
+/// told that has ended.
+pub fn news(told: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> Vec<Event> {
+    let new = now
+        .iter()
+        .filter(|(k, _)| !told.contains_key(*k))
+        .map(|(k, t)| Event {
+            key: k.clone(),
+            text: t.clone(),
+            cleared: false,
+        });
+    let ended = told
+        .iter()
+        .filter(|(k, _)| !now.contains_key(*k))
+        .map(|(k, t)| Event {
+            key: k.clone(),
+            text: t.clone(),
+            cleared: true,
+        });
+    new.chain(ended).collect()
+}
+
+pub fn message(events: &[Event]) -> String {
+    let mut lines = vec!["creator-portal health".to_string()];
+    for e in events {
+        if e.cleared {
+            lines.push(format!("cleared: {}", e.key_name()));
+        } else {
+            lines.push(e.text.clone());
+        }
+    }
+    lines.join("\n")
+}
+
+impl Event {
+    /// A cleared incident, named: the job's or the stop's own words up to
+    /// the first colon.
+    fn key_name(&self) -> String {
+        self.text
+            .split_once(": ")
+            .map_or(self.text.clone(), |(a, _)| a.to_string())
+    }
+}
+
+pub fn blocks(events: &[Event]) -> Value {
+    let mut out = vec![crate::alert::header("Background jobs")];
+    for e in events {
+        let t = crate::alert::escape(&if e.cleared {
+            format!("{} is fine again", e.key_name())
+        } else {
+            e.text.clone()
+        });
+        let mark = if e.cleared {
+            ":white_check_mark:"
+        } else {
+            ":warning:"
+        };
+        out.push(json!({"type": "section", "text": crate::alert::mrkdwn(format!("{mark} {t}"))}));
+    }
+    json!({ "blocks": out })
+}
+
+/// After a scheduled snapshot or upload: tell what is new, once. `None`
+/// when no alert command is set, another run is telling, or nothing is new.
+pub fn after_run(cfg: &Config, store: &Store) -> Option<Sent> {
+    if cfg.alert_command.is_empty() {
+        return None;
+    }
+    let _lock = match FileLock::acquire(&store.dir, "health", Duration::ZERO) {
+        Ok(Some(l)) => l,
+        // Another run is telling.
+        Ok(None) => return None,
+        Err(e) => {
+            return Some(Sent {
+                events: vec![],
+                sent: false,
+                error: Some(format!("the health lock: {e}")),
+            })
+        }
+    };
+    let h = check(cfg, store);
+    tell(cfg, store, &h)
+}
+
+fn tell(cfg: &Config, store: &Store, h: &Health) -> Option<Sent> {
+    let path = store.dir.join(TOLD_FILE);
+    let again = "the next scheduled run's health alert replaces it";
+    let (mut told, fault) = match kept::read(&path, "/schema", TOLD_SCHEMA, again) {
+        Ok(None) => (Told::default(), None),
+        Ok(Some(v)) => match serde_json::from_value::<Told>(v) {
+            Ok(t) => (t, None),
+            Err(e) => (Told::default(), Some(kept::unusable(&path, e, again))),
+        },
+        Err(f) => (Told::default(), Some(f.to_string())),
+    };
+    if told.command != cfg.alert_command {
+        told.told.clear();
+    }
+    let now = incidents(h);
+    let mut events = news(&told.told, &now);
+    // A check that could not see everything ends nothing: an incident it
+    // could not judge is still open as far as anyone knows.
+    let unsure = !h.problems.is_empty();
+    events.retain(|e| {
+        !e.cleared
+            || (!unsure
+                && !h
+                    .jobs
+                    .iter()
+                    .any(|j| format!("job:{}", j.label) == e.key && j.state == "unknown"))
+    });
+    if events.is_empty() {
+        return fault.map(|f| Sent {
+            events,
+            sent: false,
+            error: Some(f),
+        });
+    }
+    let mut notes: Vec<String> = fault.into_iter().collect();
+    let sent = match crate::alert::send_unattended(
+        cfg,
+        store,
+        &message(&events),
+        Some(&blocks(&events)),
+    ) {
+        Ok(Some(n)) => {
+            notes.extend(n);
+            true
+        }
+        Ok(None) => return None,
+        Err(why) => {
+            notes.push(why);
+            false
+        }
+    };
+    if sent {
+        for e in &events {
+            if e.cleared {
+                told.told.remove(&e.key);
+            } else {
+                told.told.insert(e.key.clone(), e.text.clone());
+            }
+        }
+        told.command = cfg.alert_command.clone();
+        let doc = json!({"schema": TOLD_SCHEMA, "command": told.command, "told": told.told});
+        if let Err(e) = kept::write(&path, &doc) {
+            notes.push(format!(
+                "what was told could not be kept, so it may be told again: {e}"
+            ));
+        }
+    }
+    Some(Sent {
+        events,
+        sent,
+        error: (!notes.is_empty()).then(|| notes.join("; ")),
+    })
+}
+
+/// The phone copy: the line, and each thing that is not well, in words.
+pub fn phone_copy(h: &Health) -> Value {
+    let jobs: Vec<String> = h
+        .jobs
+        .iter()
+        .filter(|j| j.bad)
+        .map(|j| format!("{} {}", j.name, state_words(&j.state)))
+        .collect();
+    let stops: Vec<String> = h
+        .stops
+        .iter()
+        .map(|s| format!("{} ({})", s.what, source_words(&s.source)))
+        .collect();
+    json!({"ok": h.ok, "partial": h.partial, "line": h.line, "checked_at": h.checked_at, "jobs": jobs, "stops": stops})
+}
+
+/// For `/api/health` and `creator-portal health`.
+pub fn view(cfg: &Config, store: &Store) -> Result<Value, CliError> {
+    let h = check(cfg, store);
+    let mut v = serde_json::to_value(&h).map_err(|e| CliError::Other(e.to_string()))?;
+    v["schema"] = json!(SCHEMA);
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn launchctl_ps_and_sysctl_answers_parse() {
+        let list = "PID\tStatus\tLabel\n-\t0\tcom.example.every\n1431\t0\tcom.example.daemon\n-\t78\tcom.example.failing\n64796\t-15\tcom.example.server\n";
+        let l = parse_list(list);
+        assert_eq!(l["com.example.every"], (None, Some(0)));
+        assert_eq!(l["com.example.daemon"], (Some(1431), Some(0)));
+        assert_eq!(l["com.example.failing"], (None, Some(78)));
+        assert_eq!(l["com.example.server"], (Some(64796), Some(-15)));
+        assert_eq!(l.len(), 4);
+
+        let ps = parse_ps("  1431    01:23:45\n64796 2-03:04:05\n  99      00:07\n");
+        assert_eq!(ps[&1431], 5025);
+        assert_eq!(ps[&64796], 2 * 86400 + 3 * 3600 + 4 * 60 + 5);
+        assert_eq!(ps[&99], 7);
+        assert_eq!(parse_etime("bad"), None);
+
+        let t = parse_kern_time("{ sec = 999999999, usec = 123456 } Mon Dec 14 16:30:00 2026\n");
+        assert_eq!(t, Some(Timestamp::from_second(999999999).unwrap()));
+        assert_eq!(parse_kern_time("{ sec = 0, usec = 0 }"), None);
+        assert_eq!(parse_kern_time("nonsense"), None);
+    }
+
+    #[test]
+    fn health_jobs_are_set_as_label_every_and_heartbeat() {
+        let mut c = Config::default();
+        c.set(
+            "health_jobs",
+            "com.example.every=3m@~/state.json, com.example.daemon=always, com.example.hourly=1h@/tmp/x.log",
+        )
+        .unwrap();
+        assert_eq!(c.health_jobs.len(), 3);
+        assert_eq!(c.health_jobs[0].every_minutes, Some(3));
+        assert_eq!(c.health_jobs[1].every_minutes, None);
+        assert_eq!(c.health_jobs[2].every_minutes, Some(60));
+        for bad in [
+            "no-equals",
+            "com.example.x=3",
+            "com.example.x=3m",
+            "com.example.x=0m@/a",
+            "com.example.x=25h@/a",
+            "bad label=3m@/a",
+            "com.example.x=3é@/a",
+            "com.example.x=é@/a",
+        ] {
+            assert!(c.set("health_jobs", bad).is_err(), "{bad}");
+        }
+        c.set("health_jobs", "").unwrap();
+        assert!(c.health_jobs.is_empty());
+    }
+
+    fn launchd(
+        rows: &[(&str, Option<u32>, i64)],
+        up: &[(u32, u64)],
+        awake: Option<Timestamp>,
+    ) -> Launchd {
+        Launchd {
+            loaded: rows
+                .iter()
+                .map(|(l, p, s)| (l.to_string(), (*p, Some(*s))))
+                .collect(),
+            up: up.iter().copied().collect(),
+            awake_since: awake,
+            problems: vec![],
+        }
+    }
+
+    fn job(label: &str, every: Option<u32>, heartbeat: Option<PathBuf>) -> Job {
+        Job {
+            label: label.into(),
+            name: name_of(label),
+            every_minutes: every,
+            heartbeat,
+        }
+    }
+
+    /// A heartbeat file last changed `mins` minutes ago.
+    fn beat(dir: &Path, name: &str, mins: u64) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, "").unwrap();
+        let t = std::time::SystemTime::now() - Duration::from_secs(mins * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn a_job_is_overdue_past_twice_its_interval_counted_from_the_last_wake() {
+        let d = temp();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let cfg = Config::default();
+        let now = Timestamp::now();
+        let mins = |m: i64| now - jiff::SignedDuration::from_mins(m);
+        let jobs = [
+            job(
+                "com.example.fresh",
+                Some(3),
+                Some(beat(d.path(), "fresh", 4)),
+            ),
+            job("com.example.late", Some(3), Some(beat(d.path(), "late", 7))),
+            job(
+                "com.example.slept",
+                Some(60),
+                Some(beat(d.path(), "slept", 600)),
+            ),
+            job(
+                "com.example.failing",
+                Some(5),
+                Some(beat(d.path(), "failing", 1)),
+            ),
+            job(
+                "com.example.busy",
+                Some(5),
+                Some(beat(d.path(), "busy", 30)),
+            ),
+            job("com.example.daemon", None, None),
+            job("com.example.dead", None, None),
+            job("com.example.gone", Some(5), Some(beat(d.path(), "gone", 1))),
+            job("com.example.blind", Some(5), None),
+            job(
+                "com.example.hung",
+                Some(5),
+                Some(beat(d.path(), "hung", 130)),
+            ),
+        ];
+        let l = launchd(
+            &[
+                ("com.example.fresh", None, 0),
+                ("com.example.late", None, 0),
+                ("com.example.slept", None, 0),
+                ("com.example.failing", None, 1),
+                ("com.example.busy", Some(7), 0),
+                ("com.example.daemon", Some(8), 0),
+                ("com.example.dead", None, -9),
+                ("com.example.blind", None, 0),
+                ("com.example.hung", Some(9), 0),
+            ],
+            &[(8, 3600), (9, 7800)],
+            // Awake again 20 minutes ago, after the night.
+            Some(mins(20)),
+        );
+        let h = check_with(&cfg, &store, &jobs, &l, now);
+        let states: Vec<(&str, &str, bool)> = h
+            .jobs
+            .iter()
+            .map(|j| (j.name.as_str(), j.state.as_str(), j.bad))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("fresh", "ok", false),
+                ("late", "overdue", true),
+                ("slept", "ok", false),
+                ("failing", "exit", false),
+                ("busy", "running", false),
+                ("daemon", "ok", false),
+                ("dead", "down", true),
+                ("gone", "unloaded", true),
+                ("blind", "unknown", false),
+                ("hung", "stuck", true),
+            ]
+        );
+        assert!(
+            h.jobs[1].detail.contains("it runs every 3 min"),
+            "{}",
+            h.jobs[1].detail
+        );
+        assert!(h.jobs[3].detail.contains("its last run exited 1"));
+        assert!(h.jobs[6].detail.contains("signal 9"));
+        assert!(h.jobs[5].up_since.is_some());
+        assert!(!h.ok);
+        assert_eq!(
+            h.line,
+            "late overdue, dead not running, gone not loaded, hung stuck"
+        );
+        assert!(h.jobs[9].detail.contains("2 h"), "{}", h.jobs[9].detail);
+
+        // Without a wake to count from, the night is overdue, and a job
+        // with no heartbeat cannot be judged.
+        let l = Launchd {
+            awake_since: None,
+            ..l
+        };
+        let h = check_with(&cfg, &store, &jobs, &l, now);
+        assert_eq!(h.jobs[2].state, "overdue");
+        assert_eq!(h.jobs[8].state, "unknown");
+        assert!(!h.jobs[8].bad);
+    }
+
+    #[test]
+    fn stops_come_from_the_scheduler_the_watcher_and_the_portal() {
+        let d = temp();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let sched = d.path().join("scheduler.json");
+        std::fs::write(
+            &sched,
+            r#"{"stopped": {"threads": "the app is blocked", "notify": "Slack refused the token"}, "posts": {}}"#,
+        )
+        .unwrap();
+        let watch = d.path().join("watch.json");
+        std::fs::write(
+            &watch,
+            r#"{"stopped": "a new build; its first keychain read may raise a dialog"}"#,
+        )
+        .unwrap();
+        let cfg = Config {
+            scheduler_state: Some(sched.display().to_string()),
+            watcher_state: Some(watch.display().to_string()),
+            platforms: Some(vec![]),
+            ..Config::default()
+        };
+        let h = check_with(&cfg, &store, &[], &Launchd::default(), Timestamp::now());
+        let keys: Vec<&str> = h.stops.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["scheduler:notify", "scheduler:threads", "watcher"]);
+        assert!(
+            h.stops[0].told_by.is_none(),
+            "its own notifier is what stopped"
+        );
+        assert!(h.stops[1].told_by.is_some());
+        assert_eq!(h.stops[1].why, "the app is blocked");
+        assert_eq!(h.line, "All jobs running; 3 open stops");
+
+        // Only the stop no other alert tells is an incident here.
+        let inc = incidents(&h);
+        assert_eq!(inc.keys().collect::<Vec<_>>(), ["scheduler:notify"]);
+        assert_eq!(
+            inc["scheduler:notify"],
+            "notify stopped: Slack refused the token"
+        );
+
+        std::fs::write(&sched, r#"{"stopped": {}}"#).unwrap();
+        std::fs::write(&watch, r#"{"stopped": null}"#).unwrap();
+        let h = check_with(&cfg, &store, &[], &Launchd::default(), Timestamp::now());
+        assert!(h.ok);
+        assert_eq!(h.line, "All jobs healthy");
+    }
+
+    #[test]
+    fn news_is_each_new_incident_once_and_each_one_ended() {
+        let told: BTreeMap<String, String> =
+            [("job:a".to_string(), "a (job:a) is overdue: x".to_string())].into();
+        let now: BTreeMap<String, String> = [
+            (
+                "job:a".to_string(),
+                "a (job:a) is overdue: later".to_string(),
+            ),
+            (
+                "job:b".to_string(),
+                "b (job:b) is not running: y".to_string(),
+            ),
+        ]
+        .into();
+        let n = news(&told, &now);
+        assert_eq!(n.len(), 1, "a told incident is not told again: {n:?}");
+        assert_eq!((n[0].key.as_str(), n[0].cleared), ("job:b", false));
+        let n = news(&now, &BTreeMap::new());
+        assert!(n.iter().all(|e| e.cleared));
+        assert_eq!(message(&n), "creator-portal health\ncleared: a (job:a) is overdue\ncleared: b (job:b) is not running");
+        let b = blocks(&n);
+        assert!(b["blocks"][1]["text"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("is fine again"));
+    }
+
+    #[test]
+    fn a_scheduled_run_tells_an_incident_once_and_again_when_it_ends() {
+        let d = temp();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let tool = d.path().join("notify");
+        std::fs::write(
+            &tool,
+            "#!/bin/sh\nfor a; do last=$a; done\nprintf '%s\\n=====\\n' \"$last\" >> \"$0.sent\"\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = Config::default();
+        cfg.set("alert_command", &tool.display().to_string())
+            .unwrap();
+        crate::alert::send_now(&cfg, &store, "a test").unwrap();
+        let sent = || {
+            std::fs::read_to_string(format!("{}.sent", tool.display()))
+                .unwrap_or_default()
+                .split("=====\n")
+                .filter(|m| !m.is_empty())
+                .count()
+        };
+        assert_eq!(sent(), 1);
+        let jobs = [job("com.example.dead", None, None)];
+        let down = launchd(&[("com.example.dead", None, 1)], &[], None);
+        let up = launchd(&[("com.example.dead", Some(5), 0)], &[(5, 60)], None);
+        let run = |l: &Launchd| {
+            let h = check_with(&cfg, &store, &jobs, l, Timestamp::now());
+            tell(&cfg, &store, &h)
+        };
+        let s = run(&down).unwrap();
+        assert!(s.sent, "{:?}", s.error);
+        assert_eq!(sent(), 2);
+        assert!(run(&down).is_none(), "told once");
+        assert_eq!(sent(), 2);
+        // A check that could not ask launchd ends nothing.
+        let blind = Launchd {
+            problems: vec!["/bin/launchctl gave no answer in 5 s".into()],
+            ..Launchd::default()
+        };
+        assert!(run(&blind).is_none(), "not a recovery");
+        let h = check_with(&cfg, &store, &[], &blind, Timestamp::now());
+        assert!(!h.ok && h.partial);
+        assert_eq!(h.line, "Could not check everything");
+        assert_eq!(sent(), 2);
+        let s = run(&up).unwrap();
+        assert!(s.sent && s.events[0].cleared);
+        assert_eq!(sent(), 3);
+        assert!(run(&up).is_none());
+        assert_eq!(sent(), 3);
+    }
+}

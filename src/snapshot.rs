@@ -208,6 +208,10 @@ pub struct SnapshotRun {
     /// A scheduled run's news, and whether `alert_command` sent it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alert: Option<crate::alert::Sent>,
+    /// A scheduled run's health alert: a job overdue or down, or a stop
+    /// no other alert tells, and each that ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health: Option<crate::health::Sent>,
     /// A scheduled run's daily followers card, when it was due.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub followers: Option<crate::followers::Sent>,
@@ -335,6 +339,11 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
     } else {
         (None, None)
     };
+    // The background jobs and the sources' stops, told once each.
+    let health = opts
+        .scheduled
+        .then(|| crate::health::after_run(cfg, store))
+        .flatten();
     Ok(SnapshotRun {
         hour,
         scheduled: opts.scheduled,
@@ -343,6 +352,7 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         imported,
         import_error,
         alert,
+        health,
         followers,
         website,
         affiliate,

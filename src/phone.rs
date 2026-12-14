@@ -118,6 +118,8 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
         "reception": reception,
         "website": website,
         "affiliate": affiliate,
+        // Whether the background jobs run: one line and what is not well.
+        "health": crate::health::phone_copy(&crate::health::check(cfg, store)),
         "sparks": sparks,
         "history": history,
         "history_days": HISTORY_DAYS,

@@ -5,6 +5,7 @@
 
 import { websiteSection } from "../../core/website.js";
 import { affiliateSection } from "../../core/affiliate.js";
+import { healthPill } from "../../core/health.js";
 import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
@@ -155,7 +156,7 @@ export function mount(root, ctx) {
           h("span", { class: "g-brand-name" }, "Creator portal"),
         ),
         nav,
-        h("div", { class: "g-bar-end" }, mode, refreshButton(ctx.reload), skinSwitch({ label: false }), themeSwitch()),
+        h("div", { class: "g-bar-end" }, healthPill(), mode, refreshButton(ctx.reload), skinSwitch({ label: false }), themeSwitch()),
       ),
       strip,
     );

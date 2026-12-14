@@ -52,6 +52,7 @@ const ASSETS: &[(&str, &str)] = assets![
     "/core/divoom.js",
     "/core/dom.js",
     "/core/format.js",
+    "/core/health.js",
     "/core/model.js",
     "/core/people.js",
     "/core/player.js",
@@ -485,6 +486,7 @@ fn get_api(state: &State, path: &str, q: &HashMap<String, String>) -> Result<Val
                 .clamp(1, crate::affiliate::KEEP_DAYS);
             serde_json::to_value(crate::affiliate::view(&cfg, &store, days)?).unwrap()
         }
+        "/api/health" => crate::health::view(&cfg, &store)?,
         "/api/sparks" => {
             let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);
             serde_json::to_value(views::sparks(&store, days)?).unwrap()

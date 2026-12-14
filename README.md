@@ -366,6 +366,49 @@ card cannot be written to the data directory.
   last attempt went: its run's hour, its platforms, and why it was not
   sent.
 
+### Health
+
+A pill in every page's bar says whether the background jobs run: "Jobs
+healthy", or how many need attention and how many stops are open. It
+opens the Health card. `creator-portal health` (and `/api/health`) gives
+the same.
+
+- **Jobs.** The portal's own (the snapshot, the phone copy's upload and
+  the page server, each once its plist is installed), and any others
+  named with `config set health_jobs`, each as `label=every[@heartbeat
+  file]`, `every` as `3m`, `1h` or `always`:
+  `creator-portal config set health_jobs "com.example.poster=3m@~/poster/state.json, com.example.daemon=always"`.
+  A job on a schedule is overdue once twice its interval has passed
+  since its last run, and stuck when a run has lasted twice its interval
+  and at least an hour (launchd starts no other while it lives). Its last run is the heartbeat file's change time,
+  counted from the Mac's last wake or start if that is later, so a Mac
+  that slept does not make a job overdue. A job kept running is down
+  when launchd has no process for it. Not loaded, overdue, stuck and down
+  are red. A last run that exited with an error is shown and not counted.
+- **Open stops.** The posting scheduler's (`stopped` in its
+  `scheduler_state` file, by scope; the scope `notify` is its own alerts), the community watcher's (`watcher_state`), and
+  the portal's own: a platform in a stopped state (an app blocked, a
+  sign-in to renew), the Website read waiting on its token, and an
+  Amazon Associates sign-in.
+- **What it costs.** One `launchctl list`, one `ps` for the running jobs'
+  start times, two `sysctl` reads for the last wake and start, and a few
+  small files. Nothing it runs can raise a dialog.
+- **Alerts.** A scheduled snapshot and a scheduled upload each check, so
+  either one notices the other stopping. Through `alert_command` they
+  tell each job that turns red, and each stop no other alert tells (the
+  scheduler and the watcher send their own, and the snapshot its
+  platforms'): an Amazon sign-in, and the scheduler's own Slack pause.
+  Each incident is told once and once more when it ends, on the same
+  rules as the platforms' alerts (`health-told.json`). A check that could
+  not see everything (launchd did not answer, a state file did not read)
+  ends nothing, and is never shown as healthy: its line says "Could not
+  check everything" and the pill is grey.
+- **On the phone.** The copy carries the line and the names of what is
+  not well, as of the upload. Once that is over two and a half hours old
+  the pill says "Health as of" its time instead of anything about now,
+  since the upload itself may have stopped. On the computer the pill
+  checks again every five minutes.
+
 ### Followers card
 
 Once a day a scheduled run can send each platform's followers through a
@@ -485,6 +528,7 @@ and no others.
 | Divoom: your level, points, experience and today's missions, and the gallery's running contest with Divoom's announcements | |
 | With `phone_people`: Divoom's People view, each post's comment thread, and the comments waiting for your answer; with `phone_messages`: the message threads | Ids of the people in them |
 | Each design's art at 64 by 64 pixels, when its file is a GIF | Playlists and tunes |
+| Health: its line, and the names of the jobs that need attention and of the open stops, as of the upload | Why each stopped, and the jobs' labels and times |
 | | Refresh, links and replies |
 
 The line at the top says when the copy was made, and stands out once that
@@ -660,6 +704,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | Key | What it is |
 |---|---|
 | `plan_dir` | A folder with `calendar.yaml`: dated entries, each a design with its series and a planned time per platform (`pixoo-studio-calendar/v1`). Name the copy your posting job reads: in another checkout the plan can be days behind |
+| `health_jobs` | Other launchd jobs the Health card watches, as `label=every[@heartbeat file]` separated by commas, `every` as `3m`, `1h` or `always`; a job on a schedule needs its heartbeat file (see "Health"). A set replaces the whole list and an empty value clears it; `config show` prints it as a list of `{label, every_minutes, heartbeat}` (no `every_minutes` for `always`) |
 | `affiliate_profile`, `affiliate_program` | The `amz-assoc` profile whose Associates figures the Affiliate section shows (set, it turns the source on), and the program, `amz-assoc` by default (see "Affiliate") |
 | `website_account`, `website_host` | The Cloudflare account whose Web Analytics count the brand site, and the site's host. Both set turn on the Website section (see "The website") |
 | `scheduler_state` | The posting scheduler's state file (JSON with `posts` keyed `<platform>/<design>`: each send's state, error, post id and address, and `live` once the scheduler found the post on its platform). The calendar reads it as evidence, and its addresses join a post sent under another id (TikTok, through Buffer). A path that cannot be read is a warning, never "nothing sent" |
@@ -734,6 +779,7 @@ any later ledger or calendar entry for the post outranks it.
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (at the screen: a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
+| `health` | Whether the background jobs run and which stops are open (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether all is well |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
