@@ -45,9 +45,12 @@ pub const KEEP_DAYS: i64 = 366;
 pub const TOP: usize = 10;
 /// Scheduled tries a day while `amz-assoc` says to try later.
 pub const TRIES_A_DAY: usize = 3;
+/// The largest count and amount (in cents) read as figures: far beyond any
+/// account's, and small enough that 366 days of them add up in an `i64`.
+const MAX_COUNT: i64 = 1_000_000_000;
+const MAX_CENTS: i64 = 1_000_000_000_000;
 /// Runs the view lists, newest first.
 const RUNS_SHOWN: usize = 14;
-const LOCK_WAIT: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const SCHEMA: &str = "creator-portal-affiliate-read/v1";
 pub const DEFAULT_PROGRAM: &str = "amz-assoc";
@@ -153,19 +156,42 @@ fn runs_file(data: &Path) -> PathBuf {
     data.join("affiliate-runs.jsonl")
 }
 
-pub fn kept(data: &Path) -> Kept {
-    kept::read(&record(data), "/schema", SCHEMA, READ_NOW)
-        .ok()
-        .flatten()
-        .and_then(|mut v| {
-            v.as_object_mut()?.remove("schema");
-            serde_json::from_value(v).ok()
-        })
-        .unwrap_or_default()
+/// The kept copy: the default when nothing was kept yet, a fault when the
+/// copy is there and cannot be used, so it is not taken for never read.
+pub fn kept(data: &Path) -> Result<Kept, kept::Fault> {
+    let path = record(data);
+    match kept::read(&path, "/schema", SCHEMA, READ_NOW)? {
+        None => Ok(Kept::default()),
+        Some(mut v) => {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("schema");
+            }
+            serde_json::from_value(v)
+                .map_err(|e| kept::Fault::Unusable(kept::unusable(&path, e, READ_NOW)))
+        }
+    }
 }
 
+/// The last read, or a failed one that says why the copy is unusable.
 pub fn last(data: &Path) -> Read {
-    kept(data).last
+    kept(data).map(|k| k.last).unwrap_or_else(|f| Read {
+        state: "failed".into(),
+        problem: Some(f.to_string()),
+        ..Read::default()
+    })
+}
+
+/// Set an unusable copy aside, beside it, so the next write does not
+/// destroy what a newer build or a person may still want from it.
+fn set_aside(data: &Path) -> Result<PathBuf, CliError> {
+    let from = record(data);
+    let to = data.join(format!(
+        "affiliate.json.unusable-{}",
+        now().replace([':', '-'], "")
+    ));
+    std::fs::rename(&from, &to)
+        .map_err(|e| CliError::Other(format!("cannot set {} aside: {e}", from.display())))?;
+    Ok(to)
 }
 
 fn keep(data: &Path, k: &Kept) -> Result<(), CliError> {
@@ -227,6 +253,9 @@ pub fn cents(s: &str) -> Option<i64> {
     let w: i64 = whole.parse().ok()?;
     let f: i64 = format!("{frac:0<2}").parse().ok()?;
     let c = w.checked_mul(100)?.checked_add(f)?;
+    if c > MAX_CENTS {
+        return None;
+    }
     Some(if neg { -c } else { c })
 }
 
@@ -252,9 +281,14 @@ fn money(v: &Value, field: &str) -> Result<i64, String> {
 }
 
 fn count(v: &Value, field: &str) -> Result<i64, String> {
-    v[field]
+    let n = v[field]
         .as_i64()
-        .ok_or_else(|| format!("no `{field}` count"))
+        .ok_or_else(|| format!("no `{field}` count"))?;
+    if (0..=MAX_COUNT).contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!("`{field}` is not a count: {n}"))
+    }
 }
 
 /// One day of `report daily`.
@@ -583,7 +617,24 @@ pub fn read_on(
     today: Date,
 ) -> Result<Read, CliError> {
     let data = &store.dir;
-    let mut k = kept(data);
+    // A copy that cannot be read now is left alone and nothing is read; one
+    // this build cannot use is set aside and the read starts afresh.
+    let mut aside = None;
+    let mut k = match kept(data) {
+        Ok(k) => k,
+        Err(kept::Fault::Unread(why)) => {
+            return Ok(Read {
+                state: "failed".into(),
+                problem: Some(why),
+                ..Read::default()
+            })
+        }
+        Err(kept::Fault::Unusable(why)) => {
+            let to = set_aside(data)?;
+            aside = Some(format!("{why} (set aside as {})", to.display()));
+            Kept::default()
+        }
+    };
     let before = k.last.clone();
     let Some(profile) = configured(cfg) else {
         return Ok(Read {
@@ -596,7 +647,10 @@ pub fn read_on(
         let r = Read {
             state: "missing".into(),
             last_try: Some(now()),
-            problem: Some(format!("{prog} is not installed")),
+            problem: Some(match &aside {
+                Some(a) => format!("{a}; {prog} is not installed"),
+                None => format!("{prog} is not installed"),
+            }),
             reason: None,
             remedy: None,
             ..before
@@ -619,10 +673,8 @@ pub fn read_on(
             });
         }
     }
-    // One read at a time: a second Chrome on the profile only fails. The
-    // short wait covers a child of another thread that holds a copy of the
-    // lock's descriptor between its fork and its exec; a read takes ~20 s.
-    let Some(_lock) = FileLock::acquire(data, "affiliate", LOCK_WAIT)? else {
+    // One read at a time: a second Chrome on the profile only fails.
+    let Some(_lock) = FileLock::acquire(data, "affiliate", Duration::ZERO)? else {
         return Ok(Read {
             state: "busy".into(),
             ..before
@@ -731,6 +783,13 @@ pub fn read_on(
             }
         },
     };
+    let mut r = r;
+    if let Some(a) = aside {
+        r.problem = Some(match r.problem {
+            Some(p) => format!("{a}; {p}"),
+            None => a,
+        });
+    }
     k.last = r.clone();
     keep(data, &k)?;
     Ok(r)
@@ -878,7 +937,16 @@ pub fn view_until(cfg: &Config, store: &Store, days: i64, today: Date) -> Result
         Some((s, c)) => (Some(s.to_string()), Some(c.to_string())),
         None => (None, None),
     };
-    let k = kept(&store.dir);
+    // An unusable copy shows as a failed read that says why; the days in
+    // the store are still shown.
+    let k = kept(&store.dir).unwrap_or_else(|f| Kept {
+        last: Read {
+            state: "failed".into(),
+            problem: Some(f.to_string()),
+            ..Read::default()
+        },
+        ..Kept::default()
+    });
     let items = k.items.map(|mut i| {
         i.items.sort_by(|a, b| {
             cents(&b.earnings)
@@ -1014,6 +1082,56 @@ mod tests {
         let n = parse_status(&fixture("associates-status.json")).unwrap();
         assert_eq!(n.len(), 2);
         assert_eq!(n[0].kind, "tax_info_missing");
+    }
+
+    #[test]
+    fn counts_and_amounts_out_of_bounds_are_errors() {
+        let mut v = fixture("associates-daily.json");
+        v["days"][0]["clicks"] = json!(-1);
+        assert!(parse_daily(&v).unwrap_err().contains("clicks"));
+        let mut v = fixture("associates-daily.json");
+        v["days"][0]["clicks"] = json!(i64::MAX);
+        assert!(parse_daily(&v).is_err());
+        assert_eq!(cents("10000000000.01"), None);
+        assert_eq!(cents("10000000000.00"), Some(MAX_CENTS));
+        assert_eq!(
+            cents("-25.00"),
+            Some(-2500),
+            "a return can take earnings below zero"
+        );
+    }
+
+    #[test]
+    fn an_unusable_copy_is_said_and_set_aside() {
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        std::fs::write(
+            record(&dir),
+            r#"{"schema": "creator-portal-affiliate-read/v9", "last": {"state": "endpoint"}}"#,
+        )
+        .unwrap();
+        let cfg = Config {
+            affiliate_profile: Some("p".into()),
+            affiliate_program: Some("/nonexistent/amz-assoc".into()),
+            ..Default::default()
+        };
+        let v = view_until(&cfg, &store, 7, "2026-01-03".parse().unwrap()).unwrap();
+        assert_eq!(v.read.state, "failed");
+        assert!(v.read.problem.unwrap().contains("v9"));
+        let r = read_on(&cfg, &store, true, "2026-01-03".parse().unwrap()).unwrap();
+        assert_eq!(r.state, "missing");
+        let aside: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("affiliate.json.unusable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "the old copy is kept beside");
+        assert!(r.problem.unwrap().contains("set aside"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

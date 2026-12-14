@@ -275,8 +275,11 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
     });
     // The Associates figures: a minimized Chrome window per call, so at
     // most once a day (`affiliate.rs`).
+    // A snapshot at the screen or from the page's Refresh leaves it alone
+    // unless it is named: each call opens a Chrome window.
+    let named = opts.only.iter().any(|p| p == "affiliate");
     let affiliate = (crate::affiliate::configured(cfg).is_some()
-        && (opts.only.is_empty() || opts.only.iter().any(|p| p == "affiliate")))
+        && (named || (opts.scheduled && opts.only.is_empty())))
     .then(|| {
         crate::affiliate::read(cfg, store, opts.scheduled).unwrap_or_else(|e| {
             crate::affiliate::Read {
