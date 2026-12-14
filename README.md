@@ -401,7 +401,8 @@ the same.
   Each incident is told once and once more when it ends, on the same
   rules as the platforms' alerts (`health-told.json`). A check that could
   not see everything (launchd did not answer, a state file did not read)
-  ends nothing.
+  ends nothing, and is never shown as healthy: its line says "Could not
+  check everything" and the pill is grey.
 - **On the phone.** The copy carries the line and the names of what is
   not well, as of the upload. Once that is over two and a half hours old
   the pill says "Health as of" its time instead of anything about now,

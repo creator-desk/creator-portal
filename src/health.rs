@@ -285,8 +285,11 @@ pub struct Stop {
 #[derive(Debug, Clone, Serialize)]
 pub struct Health {
     pub checked_at: String,
-    /// No job overdue, down or unloaded, and no stop open.
+    /// Everything was checked, no job is red, and no stop is open.
     pub ok: bool,
+    /// Something could not be checked (launchd did not answer, a state
+    /// file did not read): `problems` says what.
+    pub partial: bool,
     /// One line for the phone: "All jobs healthy", or what is not.
     pub line: String,
     pub jobs: Vec<JobHealth>,
@@ -571,15 +574,23 @@ pub fn check_with(
         .filter(|j| j.bad)
         .map(|j| format!("{} {}", j.name, state_words(&j.state)))
         .collect();
-    let line = match (bad.is_empty(), stops.len()) {
+    // A check that could not see everything is never a clean bill.
+    let partial = !problems.is_empty();
+    let mut line = match (bad.is_empty(), stops.len()) {
+        (true, 0) if partial => "Could not check everything".to_string(),
         (true, 0) => "All jobs healthy".to_string(),
+        (true, n) if partial => stops_words(n, &stops),
         (true, n) => format!("All jobs running; {}", stops_words(n, &stops)),
         (false, 0) => bad.join(", "),
         (false, n) => format!("{}; {}", bad.join(", "), stops_words(n, &stops)),
     };
+    if partial && !(bad.is_empty() && stops.is_empty()) {
+        line.push_str("; could not check everything");
+    }
     Health {
         checked_at: store::stamp(now),
-        ok: bad.is_empty() && stops.is_empty(),
+        ok: !partial && bad.is_empty() && stops.is_empty(),
+        partial,
         line,
         jobs,
         stops,
@@ -843,7 +854,7 @@ pub fn phone_copy(h: &Health) -> Value {
         .iter()
         .map(|s| format!("{} ({})", s.what, source_words(&s.source)))
         .collect();
-    json!({"ok": h.ok, "line": h.line, "checked_at": h.checked_at, "jobs": jobs, "stops": stops})
+    json!({"ok": h.ok, "partial": h.partial, "line": h.line, "checked_at": h.checked_at, "jobs": jobs, "stops": stops})
 }
 
 /// For `/api/health` and `creator-portal health`.
@@ -1172,6 +1183,9 @@ mod tests {
             ..Launchd::default()
         };
         assert!(run(&blind).is_none(), "not a recovery");
+        let h = check_with(&cfg, &store, &[], &blind, Timestamp::now());
+        assert!(!h.ok && h.partial);
+        assert_eq!(h.line, "Could not check everything");
         assert_eq!(sent(), 2);
         let s = run(&up).unwrap();
         assert!(s.sent && s.events[0].cleared);

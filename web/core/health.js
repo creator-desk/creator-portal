@@ -46,6 +46,7 @@ export function summary(v, now = Date.now()) {
   const parts = [];
   if (red) parts.push(`${red} job${red === 1 ? "" : "s"} need${red === 1 ? "s" : ""} attention`);
   if (stops) parts.push(`${stops} stop${stops === 1 ? "" : "s"}`);
+  if (!parts.length && v.partial) return { tone: "neutral", words: "Could not check" };
   return { tone: red ? "critical" : "warning", words: parts.join(", ") || "Not healthy" };
 }
 

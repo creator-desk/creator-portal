@@ -363,4 +363,6 @@ test("the phone's Health pill shows an old copy's reading as old, never as healt
   assert.match(old.words, /^Health as of /);
   const bad = { ok: false, line: "x overdue", checked_at: at, jobs: ["x overdue"], stops: ["notify (posting scheduler)"] };
   assert.deepEqual(health.summary(bad, now), { tone: "critical", words: "1 job needs attention, 1 stop" });
+  const blind = { ok: false, partial: true, line: "Could not check everything", checked_at: at, jobs: [], stops: [] };
+  assert.deepEqual(health.summary(blind, now), { tone: "neutral", words: "Could not check" });
 });
