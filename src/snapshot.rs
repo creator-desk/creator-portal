@@ -273,8 +273,10 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
             ..crate::website::last(&store.dir)
         })
     });
+    let backup = store.daily_backup()?.map(|p| p.display().to_string());
     // The Associates figures: a minimized Chrome window per call, so at
-    // most once a day (`affiliate.rs`).
+    // most once a day (`affiliate.rs`). After the backup: a read that
+    // hangs holds the run for minutes.
     // A snapshot at the screen or from the page's Refresh leaves it alone
     // unless it is named: each call opens a Chrome window.
     let named = opts.only.iter().any(|p| p == "affiliate");
@@ -289,7 +291,6 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
             }
         })
     });
-    let backup = store.daily_backup()?.map(|p| p.display().to_string());
     // Only unattended: a person at the screen sees the run's results.
     let (alert, followers) = if opts.scheduled {
         let local = t.to_zoned(jiff::tz::TimeZone::system());

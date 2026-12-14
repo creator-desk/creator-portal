@@ -51,7 +51,9 @@ const MAX_COUNT: i64 = 1_000_000_000;
 const MAX_CENTS: i64 = 1_000_000_000_000;
 /// Runs the view lists, newest first.
 const RUNS_SHOWN: usize = 14;
-const TIMEOUT: Duration = Duration::from_secs(120);
+/// Per call; a call takes about 6 s, so a read that hangs holds the
+/// snapshot for at most three of these.
+const TIMEOUT: Duration = Duration::from_secs(60);
 const SCHEMA: &str = "creator-portal-affiliate-read/v1";
 pub const DEFAULT_PROGRAM: &str = "amz-assoc";
 pub const READ_NOW: &str = "creator-portal affiliate read";
@@ -692,6 +694,14 @@ pub fn read_on(
             ..before
         });
     };
+    // Again under the lock: a run that finished while this one waited may
+    // have read today already.
+    if scheduled && held_today(&runs(data), today).is_some() {
+        return Ok(Read {
+            state: "waiting".into(),
+            ..before
+        });
+    }
     let call = |command: &str, args: &[String]| -> Result<Call, CliError> {
         let mut a = vec!["--profile".to_string(), profile.to_string()];
         a.extend(args.iter().cloned());
@@ -751,6 +761,20 @@ pub fn read_on(
                 None,
             ),
             Ok(d) => {
+                // Another account's products and notices go with its days.
+                let was: Option<String> = store
+                    .conn
+                    .query_row(
+                        "SELECT source FROM affiliate_source WHERE id = 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| CliError::Other(format!("database: {e}")))?;
+                if was.as_deref() != Some(source_key(&d.store_id, &d.currency).as_str()) {
+                    k.items = None;
+                    k.notices = None;
+                }
                 store_days(store, &d, &at)?;
                 let mut problems = Vec::new();
                 let mut items_args = s(&["report", "items"]);
