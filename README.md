@@ -54,7 +54,8 @@ read only some of them (a watcher's log that follows new posts alone, a
 list cut at `post_limit`) is a gap too, and the chart says how many hours it
 left out. A headline total adds up each post's newest reading and shows the
 oldest of their times. Headlines cover every platform; no platform leads.
-Each platform's own numbers are in the strip at the top and in the charts.
+Each platform's own numbers are in the strip at the top, a table with one row
+per platform and one column per count, and in the charts.
 A platform whose tool is missing, prints the wrong profile, timed out, needs
 its sign-in renewed or has been blocked says so in its own words, and the others keep
 working.

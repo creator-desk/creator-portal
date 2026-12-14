@@ -158,11 +158,25 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--f
   max-width: 1400px; margin: 0 auto; padding: 8px 36px; min-height: 44px;
   display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; font-size: 13px;
 }
-.g-strip-live, .g-strip-platform, .g-strip-soon { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.g-strip-soon { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.g-strip-live { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.g-strip-soon { flex: 1 1 240px; justify-content: flex-end; }
+/* The strip's table: one row per platform, one column per count, so a count
+   lines up with the same count on every platform. */
+.g-ptable-wrap { overflow-x: auto; }
+.g-ptable { border-collapse: collapse; font-size: 13px; }
+.g-ptable th, .g-ptable td { padding: 4px 0 4px 18px; text-align: right; white-space: nowrap; vertical-align: baseline; }
+.g-ptable .g-ptable-name { padding-left: 0; padding-right: 6px; text-align: left; }
+.g-ptable thead th { color: var(--text-3); font-weight: 500; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; padding-bottom: 2px; }
+.g-ptable td.g-ptable-n { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.g-ptable td.g-ptable-read, .g-ptable thead .g-ptable-read { text-align: left; color: var(--text-3); font-weight: 400; }
+.g-ptable .g-ptable-name .cp-state { margin-left: 8px; }
+.g-ptable-read-under { display: none; }
+.g-ptable-same .g-ptable-read, .g-ptable.g-ptable-same .g-ptable-read-under { display: none; }
+.g-ptable-note { margin: 4px 0 0; font-size: 12px; color: var(--text-3); }
+.g-ptable tfoot th, .g-ptable tfoot td { border-top: 1px solid var(--line); }
+.g-ptable tfoot .g-strip-name { font-weight: 500; color: var(--text-2); }
 .g-strip-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
-.g-strip-stat { color: var(--text-2); white-space: nowrap; }
-.g-strip-stat strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.g-strip-asof { color: var(--text-3); white-space: nowrap; }
 .g-strip-soon { gap: 6px 12px; color: var(--text-2); }
 .g-strip-soon-label, .g-soon-note { color: var(--text-3); }
 .g-soon { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
@@ -503,6 +517,18 @@ a.g-tile:hover .g-pill-flag, a.g-tile:focus-visible .g-pill-flag, .g-pill-flag.g
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .g-soon, .g-strip-soon-label { display: none; }
+  /* On a phone the read time sits under each name, and the four counts keep
+     their columns; a narrower screen scrolls them sideways under the names. */
+  .g-ptable { font-size: 12px; width: 100%; }
+  .g-ptable th, .g-ptable td { padding-left: 8px; }
+  .g-ptable .g-ptable-read { display: none; }
+  .g-ptable-read-under { display: block; font-size: 10.5px; font-weight: 400; white-space: normal; }
+  .g-ptable-read-under .cp-read { white-space: normal; }
+  .g-ptable .g-ptable-name .g-strip-name { display: flex; }
+  .g-ptable .g-ptable-name .cp-state { margin: 2px 0 0; }
+  .g-ptable tbody .g-ptable-name, .g-ptable tfoot .g-ptable-name { min-width: 6.5em; max-width: 8.5em; }
+  .g-ptable .g-ptable-name { position: sticky; left: 0; background: var(--g-strip-bg, var(--page)); white-space: normal; }
+  .g-ptable thead th { font-size: 9.5px; letter-spacing: 0; }
   .g-brand-name { display: none; }
   .g-mode { display: none; }
   .g-bar-end .cp-refresh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
