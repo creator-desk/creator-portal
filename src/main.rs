@@ -246,6 +246,30 @@ struct ServeArgs {
     /// Open the page in the default browser.
     #[arg(long)]
     open: bool,
+    #[command(subcommand)]
+    cmd: Option<ServeCmd>,
+}
+
+#[derive(Subcommand, Debug)]
+enum ServeCmd {
+    /// The launchd agent that keeps a read-only server running.
+    #[command(subcommand)]
+    Agent(AgentCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum AgentCmd {
+    /// Install and start the agent (`serve --port N`, read-only), replacing
+    /// a loaded one.
+    Install {
+        /// Port on 127.0.0.1 (default from the config, else 8765).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Stop the agent and remove it.
+    Remove,
+    /// Whether the agent is installed and running, on which port.
+    Status,
 }
 
 #[derive(clap::Args, Debug)]
@@ -399,6 +423,30 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     let json_mode = cli.common.json;
     let cfg_path = cli.config.as_deref();
     match &cli.command {
+        Command::Serve(ServeArgs {
+            cmd: Some(ServeCmd::Agent(cmd)),
+            port,
+            writes,
+            open,
+        }) => {
+            if *writes || *open || port.is_some() {
+                return Err(CliError::Usage(
+                    "the agent is always read-only and never opens a page; give --port after `agent install`".into(),
+                ));
+            }
+            let s = match cmd {
+                AgentCmd::Install { port } => {
+                    let cfg = config::load(cfg_path)?;
+                    schedule::agent_install(port.unwrap_or(cfg.port()), cfg_path)?
+                }
+                AgentCmd::Remove => schedule::agent_remove()?,
+                AgentCmd::Status => schedule::agent_status()?,
+            };
+            output::emit(json_mode, "creator-portal-serve-agent", to_value(&s), |v| {
+                output::kv(v, 0)
+            });
+            Ok(())
+        }
         Command::Serve(a) => {
             let cfg = config::load(cfg_path)?;
             let opts = server::Options {

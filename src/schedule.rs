@@ -1,9 +1,10 @@
-//! The portal's hourly launchd jobs, in the user's own session: at minute 7
+//! The portal's launchd jobs, in the user's own session: at minute 7
 //! `creator-portal snapshot --scheduled`, and at minute 12, once that hour
 //! is stored, `creator-portal publish --scheduled` (the phone copy; a job of
 //! its own, installed apart). launchd runs a missed hour once when the Mac
 //! wakes; a snapshot is idempotent per hour, so a late or doubled run stores
-//! nothing twice.
+//! nothing twice. The page server is a third, kept running: `serve`,
+//! read-only, started at login and again whenever it stops.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -153,28 +154,25 @@ fn path_env() -> Result<String, CliError> {
     ))
 }
 
-pub fn install(job: &Job, config: Option<&str>) -> Result<ScheduleStatus, CliError> {
-    if !cfg!(target_os = "macos") {
-        return Err(CliError::Usage(format!("the schedule is a launchd job: macOS only. Use cron to run `creator-portal {} --scheduled` hourly", job.command)));
-    }
-    let data = paths::ensure_data_dir()?;
-    let logs = paths::logs(&data);
+/// The portal's log folder, made private if new.
+fn logs_dir() -> Result<PathBuf, CliError> {
+    let logs = paths::logs(&paths::ensure_data_dir()?);
     paths::ensure_private_dir(&logs)?;
-    let plist_file = plist_path(job)?;
+    Ok(logs)
+}
+
+/// Write a job's plist and load it, replacing a loaded copy.
+fn load(label: &str, body: &str) -> Result<(), CliError> {
+    let plist_file = paths::home()?
+        .join("Library/LaunchAgents")
+        .join(format!("{label}.plist"));
     if let Some(dir) = plist_file.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| CliError::Other(format!("cannot create {}: {e}", dir.display())))?;
     }
-    let body = plist(
-        job,
-        &program()?,
-        &path_env()?,
-        &logs.join(format!("{}.log", job.command)),
-        config,
-    );
     std::fs::write(&plist_file, body)
         .map_err(|e| CliError::Other(format!("cannot write {}: {e}", plist_file.display())))?;
-    let target = format!("{}/{}", domain(), job.label);
+    let target = format!("{}/{}", domain(), label);
     let _ = Command::new("launchctl")
         .args(["bootout", &target])
         .output();
@@ -188,25 +186,46 @@ pub fn install(job: &Job, config: Option<&str>) -> Result<ScheduleStatus, CliErr
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
+    Ok(())
+}
+
+/// Unload a job and remove its plist; nothing to do is not an error.
+fn unload(label: &str) -> Result<(), CliError> {
+    let target = format!("{}/{}", domain(), label);
+    let _ = Command::new("launchctl")
+        .args(["bootout", &target])
+        .output();
+    let plist_file = paths::home()?
+        .join("Library/LaunchAgents")
+        .join(format!("{label}.plist"));
+    match std::fs::remove_file(&plist_file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliError::Other(format!(
+            "cannot remove {}: {e}",
+            plist_file.display()
+        ))),
+    }
+}
+
+pub fn install(job: &Job, config: Option<&str>) -> Result<ScheduleStatus, CliError> {
+    if !cfg!(target_os = "macos") {
+        return Err(CliError::Usage(format!("the schedule is a launchd job: macOS only. Use cron to run `creator-portal {} --scheduled` hourly", job.command)));
+    }
+    let logs = logs_dir()?;
+    let body = plist(
+        job,
+        &program()?,
+        &path_env()?,
+        &logs.join(format!("{}.log", job.command)),
+        config,
+    );
+    load(job.label, &body)?;
     status(job)
 }
 
 pub fn remove(job: &Job) -> Result<ScheduleStatus, CliError> {
-    let target = format!("{}/{}", domain(), job.label);
-    let _ = Command::new("launchctl")
-        .args(["bootout", &target])
-        .output();
-    let plist_file = plist_path(job)?;
-    match std::fs::remove_file(&plist_file) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(CliError::Other(format!(
-                "cannot remove {}: {e}",
-                plist_file.display()
-            )))
-        }
-    }
+    unload(job.label)?;
     status(job)
 }
 
@@ -239,6 +258,164 @@ pub fn status(job: &Job) -> Result<ScheduleStatus, CliError> {
         program,
         minute: job.minute,
         last_exit,
+    })
+}
+
+/// The page server's agent: `serve --port N`, read-only, started at login
+/// and again by launchd whenever it stops.
+pub const SERVE_LABEL: &str = "com.piekstra.creator-portal.serve";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentStatus {
+    pub label: String,
+    pub plist: String,
+    pub installed: bool,
+    pub loaded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_exit: Option<String>,
+}
+
+/// The server's plist. Never `--writes`: replies stay a choice made at the
+/// screen, for one run.
+pub fn serve_plist(
+    program: &Path,
+    port: u16,
+    path_env: &str,
+    log: &Path,
+    config: Option<&str>,
+) -> String {
+    let mut args = vec![
+        program.display().to_string(),
+        "serve".into(),
+        "--port".into(),
+        port.to_string(),
+    ];
+    if let Some(c) = config {
+        args.push("--config".into());
+        args.push(c.to_string());
+    }
+    let args: String = args
+        .iter()
+        .map(|a| format!("\n    <string>{}</string>", xml(a)))
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>{args}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>{path}</string>
+    <key>NO_COLOR</key>
+    <string>1</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>{log}</string>
+  <key>StandardErrorPath</key>
+  <string>{log}</string>
+</dict>
+</plist>
+"#,
+        label = SERVE_LABEL,
+        path = xml(path_env),
+        log = xml(&log.display().to_string()),
+    )
+}
+
+pub fn agent_install(port: u16, config: Option<&str>) -> Result<AgentStatus, CliError> {
+    if !cfg!(target_os = "macos") {
+        return Err(CliError::Usage(
+            "the server agent is a launchd job: macOS only".into(),
+        ));
+    }
+    if port == 0 {
+        return Err(CliError::Usage(
+            "the agent needs a fixed port: pass --port".into(),
+        ));
+    }
+    let logs = logs_dir()?;
+    let body = serve_plist(
+        &program()?,
+        port,
+        &path_env()?,
+        &logs.join("serve.log"),
+        config,
+    );
+    load(SERVE_LABEL, &body)?;
+    agent_status()
+}
+
+pub fn agent_remove() -> Result<AgentStatus, CliError> {
+    unload(SERVE_LABEL)?;
+    agent_status()
+}
+
+/// The `<string>` values of a plist's ProgramArguments.
+fn program_arguments(plist: &str) -> Vec<String> {
+    let Some(i) = plist.find("<array>") else {
+        return vec![];
+    };
+    let rest = &plist[i..plist[i..].find("</array>").map_or(plist.len(), |e| i + e)];
+    rest.split("<string>")
+        .skip(1)
+        .filter_map(|p| {
+            p.split_once("</string>")
+                .map(|(v, _)| v.replace("&amp;", "&"))
+        })
+        .collect()
+}
+
+pub fn agent_status() -> Result<AgentStatus, CliError> {
+    let plist_file = paths::home()?
+        .join("Library/LaunchAgents")
+        .join(format!("{SERVE_LABEL}.plist"));
+    let args = std::fs::read_to_string(&plist_file)
+        .map(|t| program_arguments(&t))
+        .unwrap_or_default();
+    let port = args
+        .iter()
+        .position(|a| a == "--port")
+        .and_then(|i| args.get(i + 1)?.parse().ok());
+    let printed = Command::new("launchctl")
+        .args(["print", &format!("{}/{}", domain(), SERVE_LABEL)])
+        .output()
+        .ok()
+        .filter(|o| o.status.success());
+    let field = |name: &str| {
+        printed.as_ref().and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .find(|l| l.trim_start().starts_with(name))
+                .and_then(|l| l.split_once('=').map(|(_, v)| v.trim().to_string()))
+        })
+    };
+    Ok(AgentStatus {
+        label: SERVE_LABEL.into(),
+        plist: plist_file.display().to_string(),
+        installed: plist_file.is_file(),
+        loaded: printed.is_some(),
+        program: args.first().cloned(),
+        port,
+        pid: field("pid").and_then(|p| p.parse().ok()),
+        last_exit: field("last exit code"),
     })
 }
 
@@ -278,5 +455,29 @@ mod tests {
         assert!(p.contains("<string>com.piekstra.creator-portal.publish</string>"));
         assert!(!p.contains("snapshot"));
         const { assert!(PUBLISH.minute > SNAPSHOT.minute) };
+    }
+
+    #[test]
+    fn the_server_agent_keeps_a_read_only_server_running() {
+        let p = serve_plist(
+            Path::new("/u/.cargo/bin/creator-portal"),
+            8766,
+            "/usr/bin",
+            Path::new("/d/logs/serve.log"),
+            None,
+        );
+        assert!(p.contains("<string>com.piekstra.creator-portal.serve</string>"));
+        assert!(p.contains(
+            "<string>serve</string>\n    <string>--port</string>\n    <string>8766</string>"
+        ));
+        assert!(p.contains("<key>RunAtLoad</key>\n  <true/>"));
+        assert!(p.contains("<key>KeepAlive</key>\n  <true/>"));
+        assert!(!p.contains("--writes"), "replies stay off");
+        assert!(!p.contains("StartCalendarInterval"));
+        assert!(p.contains("<string>/d/logs/serve.log</string>"));
+        assert_eq!(
+            program_arguments(&p),
+            ["/u/.cargo/bin/creator-portal", "serve", "--port", "8766"]
+        );
     }
 }
