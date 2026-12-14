@@ -187,8 +187,10 @@ export function mount(root, ctx) {
     });
   }
 
-  // The strip: each platform that has been read, with its totals and the
-  // hour they are from; the others with their state and when they start.
+  // The strip: a table of the platforms that have been read, one row each and
+  // one column per count, so each count lines up with the same count on every
+  // other platform; the total of all of them last. The others follow with
+  // their state and when they start.
   function drawStrip() {
     const my = m;
     const live = m.platforms.filter((p) => m.active.includes(p.platform));
@@ -196,24 +198,7 @@ export function mount(root, ctx) {
     const liveBox = h("div", { class: "g-strip-live" });
     const soon = h("div", { class: "g-strip-soon" });
     strip.replaceChildren(h("div", { class: "g-strip-inner" }, liveBox, soon));
-    for (const p of live) {
-      const row = h("div", { class: "g-strip-platform" }, h("span", { class: "g-strip-name" }, dot(p.platform), pname(p.platform)), stateBadge(p.state, p.detail));
-      liveBox.append(row);
-      api
-        .reception(30)
-        .then((r) => {
-          if (my !== m) return;
-          const mine = m.posts.filter((x) => x.platform === p.platform);
-          const fol = latest(followersFor(r, p.platform)?.values);
-          const stat = (n, label, title) => h("span", { class: "g-strip-stat", title }, h("strong", {}, count(n)), ` ${label}`);
-          append(row, [
-            ["views", "likes", "comments"].map((mt) => stat(newestTotal(mine, mt).total, mt)),
-            stat(fol?.value, "followers", fol ? `The ${hourLabel(r.hours[fol.index])} snapshot` : undefined),
-            h("span", { class: "g-strip-asof", title: "Each post's newest reading; the oldest of them is from this time" }, readOldest(mine)),
-          ]);
-        })
-        .catch(() => {});
-    }
+    if (live.length) liveBox.append(stripGrid(live, my));
     if (!others.length) return;
     firstPlanned(m).then((first) => {
       if (my !== m) return;
@@ -230,6 +215,58 @@ export function mount(root, ctx) {
         h("span", { class: "g-soon-note" }, summarizeStarts(first, others)),
       );
     });
+  }
+
+  const STRIP_COUNTS = ["views", "likes", "comments"];
+
+  /** The strip's table: names and blank counts at once, the counts when reception answers. */
+  function stripGrid(live, my) {
+    const td = (cls, ...kids) => h("td", { class: cls }, ...kids);
+    const nameCell = (label, mark, badge, read) => h("th", { scope: "row", class: "g-ptable-name" }, h("span", { class: "g-strip-name" }, mark, label), badge, h("span", { class: "g-ptable-read-under" }, read));
+    const rowFor = (key, label, mark, badge, posts) => {
+      const read = () => (posts.length ? readOldest(posts) : DASH);
+      const cells = [...STRIP_COUNTS, "followers"].map(() => td("g-ptable-n", DASH));
+      const tr = h("tr", { class: key === "all" ? "g-ptable-total" : "" }, nameCell(label, mark, badge, read()), ...cells, td("g-ptable-read", read()));
+      return { key, tr, cells, posts };
+    };
+    const rows = live.map((p) =>
+      rowFor(p.platform, pname(p.platform), dot(p.platform), p.state === "ok" ? null : stateBadge(p.state, p.detail), m.posts.filter((x) => x.platform === p.platform)),
+    );
+    const total = live.length > 1 ? rowFor("all", "All platforms", null, null, m.posts.filter((x) => live.some((p) => p.platform === x.platform))) : null;
+    const head = h("tr", {}, h("th", { scope: "col", class: "g-ptable-name" }, h("span", { class: "cp-sr" }, "Platform")), ...[...STRIP_COUNTS, "followers"].map((c) => h("th", { scope: "col", class: "g-ptable-n" }, cap(c))), h("th", { scope: "col", class: "g-ptable-read" }, "Read"));
+    // One time for every row says it once, under the table, instead of on each.
+    const times = new Set(rows.map((r) => oldest(r.posts)));
+    const same = times.size === 1 && !times.has(null);
+    const table = h(
+      "table",
+      { class: ["g-ptable", same ? "g-ptable-same" : ""] },
+      h("caption", { class: "cp-sr" }, "Newest counts on each platform; each post's newest reading, the oldest of them under Read"),
+      h("thead", {}, head),
+      h("tbody", {}, ...rows.map((r) => r.tr)),
+      total ? h("tfoot", {}, total.tr) : null,
+    );
+    api
+      .reception(30)
+      .then((r) => {
+        if (my !== m) return;
+        const fill = (row, fol) => {
+          STRIP_COUNTS.forEach((mt, k) => row.cells[k].replaceChildren(count(newestTotal(row.posts, mt).total)));
+          const f = row.cells[STRIP_COUNTS.length];
+          f.replaceChildren(count(fol?.value));
+          if (fol?.at) f.title = `The ${hourLabel(fol.at)} snapshot`;
+        };
+        for (const row of rows) {
+          const x = latest(followersFor(r, row.key)?.values);
+          fill(row, x ? { value: x.value, at: r.hours[x.index] } : null);
+        }
+        if (total) {
+          const t = latestTotal(live.map((p) => followersFor(r, p.platform)).filter(Boolean), r.hours);
+          fill(total, isNum(t.total) ? { value: t.total, at: t.at } : null);
+        }
+      })
+      .catch(() => {});
+    const allPosts = rows.flatMap((r) => r.posts);
+    return h("div", { class: "g-ptable-wrap", role: "region", "aria-label": "Counts on each platform", tabindex: "0" }, table, same ? h("p", { class: "g-ptable-note" }, readOldest(allPosts), live.length > 1 ? ", every platform above" : "") : null);
   }
 
   function summarizeStarts(first, others) {
