@@ -6,7 +6,7 @@ edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-only"
 description = "A local web portal over your posts on several social platforms: what went out, how it is received over time, and the comments waiting for an answer, read through each platform's own command-line tool."
-repository = "https://github.com/piekstra/creator-portal"
+repository = "https://github.com/creator-desk/creator-portal"
 readme = "README.md"
 publish = false
 
