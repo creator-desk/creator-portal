@@ -62,6 +62,12 @@ export function sumLine(ls) {
   return Array.from({ length: n }, (_, i) => (withData.every((l) => isNum(l.values[i])) ? withData.reduce((a, l) => a + l.values[i], 0) : null));
 }
 
+/** The platforms among some lines that have a stored value, in the fixed platform order. */
+export const platformsWithData = (ls) => PLATFORMS.filter((p) => (ls || []).some((l) => l.key === p && (l.values || []).some(isNum)));
+
+/** Which platforms a total covers, in words: "every platform" when it is all of them, else their names; "no platform" for none. */
+export const platformsNamed = (keys) => (!keys.length ? "no platform" : keys.length >= PLATFORMS.length ? "every platform" : keys.map(pname).join(", "));
+
 /** The first stored value of a line and its index, or null. */
 export function earliest(values) {
   for (let i = 0; i < (values?.length ?? 0); i++) if (isNum(values[i])) return { value: values[i], index: i };

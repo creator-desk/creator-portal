@@ -7,7 +7,7 @@ import { h, append, icon as drawIcon, ICONS } from "../../core/dom.js";
 import { api, forget, PHONE } from "../../core/api.js";
 import { href, go, tabOf, VIEWS } from "../../core/router.js";
 import { PLATFORMS, METRICS, pname, pcolor, stateLabel, fmt, count, isNum, ago, when, hourLabel, cap, plural, isoDate, DASH, now, paceOf, paceOfAll } from "../../core/format.js";
-import { sum, oldest, newestTotal, latest, latestTotal, sumLine, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
+import { sum, oldest, newestTotal, latest, latestTotal, sumLine, platformsWithData, platformsNamed, earliest, lineFor, followersFor, historyNote, partialHours, partialNote, paceNote, calendarSlots, entryRoute, entryKey, receptionMetrics } from "../../core/model.js";
 import { chartCard, hbars, columns, sparkline, dataTable, platformCard } from "../../core/charts.js";
 import { artImg } from "../../core/art.js";
 import { skinSwitch, themeSwitch, refreshButton, stateBadge, num, readAt, readOldest, platformTag, linkForm, linkAllButton, replyComposer, historyCharts, waitingCounts, READ_ONLY } from "../../core/ui.js";
@@ -1061,8 +1061,7 @@ export function mount(root, ctx) {
     const statusOf = (p) => (r.status || []).find((x) => x.platform === p) || m.stateOf(p);
     // The headline and its tiles add up every platform, each post's newest
     // reading; the strip above and the chart below show each platform.
-    const fromKeys = (ls) => ls.filter((l) => l.values.some(isNum)).map((l) => l.key);
-    const named = (keys) => (keys.length && keys.length < PLATFORMS.length ? keys.map(pname).join(", ") : "every platform");
+    const named = platformsNamed;
     const counted = (mt) => [...new Set(m.posts.filter((p) => isNum(p.counts?.[mt])).map((p) => p.platform))];
     const newest = newestTotal(m.posts, metric);
     const heroKeys = counted(metric);
@@ -1083,12 +1082,12 @@ export function mount(root, ctx) {
     }
     const tiles = h("div", { class: "g-stat-tiles" });
     const tileFor = (label, keys, line, value, at) => {
-      const t = h("div", { class: "g-stat-tile", title: isNum(value) ? `${label}: ${named(keys)}` : undefined }, h("p", { class: "g-stat-label" }, label), h("p", { class: "g-stat-n" }, count(value)), h("p", { class: "g-stat-sub" }, isNum(value) ? readAt(at, { every: paceOfAll(keys) }) : "not reported"));
+      const t = h("div", { class: "g-stat-tile", title: isNum(value) ? `${label}: ${named(keys)}` : undefined }, h("p", { class: "g-stat-label" }, label), h("p", { class: "g-stat-n" }, count(value)), h("p", { class: "g-stat-sub" }, isNum(value) ? [readAt(at, { every: paceOfAll(keys) }), h("span", { class: "cp-sr" }, `, ${named(keys)}`)] : "not reported"));
       if (line?.some(isNum)) t.append(sparkline(line, { color: "var(--accent)", width: 200, height: 40, cls: "cp-spark g-stat-spark", wash: true, every: paceOfAll(keys) }));
       tiles.append(t);
     };
     const fol = latestTotal(r.followers, r.hours);
-    tileFor("Followers", fromKeys(r.followers || []), sumLine(r.followers), fol.total, fol.at);
+    tileFor("Followers", platformsWithData(r.followers), sumLine(r.followers), fol.total, fol.at);
     for (const mt of ["views", "likes", "comments"].filter((x) => x !== metric).slice(0, 2)) {
       const x = newestTotal(m.posts, mt);
       tileFor(cap(mt), counted(mt), sumLine(r.platform_totals?.[mt]), x.total, x.at);

@@ -79,7 +79,6 @@ function notice(...kids) {
   return h("div", { class: "notice" }, h("span", { class: "ico", "aria-hidden": "true" }, "i"), h("div", {}, ...kids));
 }
 
-
 const segButtons = (label, options, current, onpick) =>
   h(
     "div",
