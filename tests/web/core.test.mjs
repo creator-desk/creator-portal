@@ -318,7 +318,7 @@ test("an all-platform total adds each line's newest reading, at the oldest of th
 test("which platforms a total covers is said once, in the fixed order", () => {
   const ls = [{ key: "tiktok", values: [1] }, { key: "divoom", values: [null, 2] }, { key: "youtube", values: [null] }];
   assert.deepEqual(m.platformsWithData(ls), ["divoom", "tiktok"]);
-  assert.equal(m.platformsNamed(["divoom", "tiktok"]), "Divoom, TikTok");
+  assert.equal(m.platformsNamed(["tiktok", "divoom"]), "Divoom, TikTok", "in the fixed order, whatever order they come in");
   assert.equal(m.platformsNamed(f.PLATFORMS), "every platform");
   assert.equal(m.platformsNamed([]), "no platform");
 });
