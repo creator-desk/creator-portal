@@ -20,7 +20,7 @@ use std::time::Duration;
 use jiff::civil::Date;
 use pk_cli_core::CliError;
 use pk_cli_secrets::{AskedRead, CredentialStore, QuietRead, Secret};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -70,9 +70,6 @@ pub struct Read {
     /// entries may be missing.
     #[serde(default)]
     pub partial: bool,
-    /// The account and host the stored counts were read for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
     /// Why the last try did not read, for this computer's screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -234,10 +231,17 @@ impl<S: Into<String>> From<S> for Fault {
 /// The oldest day kept: the longest view.
 pub const KEEP_DAYS: i64 = 184;
 
-/// Replace what is stored for the days `from` to `to`. When the source (the
-/// account and host) differs from the one stored, everything stored is
-/// dropped first, so two sites never add up; days older than [`KEEP_DAYS`]
-/// go too.
+/// Which site the counts are of: the account and the bare host, so
+/// `Site.example`, `site.example/` and `www.site.example` are one site.
+pub fn source_key(account: &str, host: &str) -> String {
+    format!("{} {}", account.trim().to_ascii_lowercase(), hosts(host)[0])
+}
+
+/// Replace what is stored for the days `from` to `to`. The site the stored
+/// counts are of is kept beside them (`website_source`, in the same
+/// transaction); when `source` is another site, everything stored is
+/// dropped first, so two sites never add up. Days older than
+/// [`KEEP_DAYS`] go too.
 pub fn store_rows(
     store: &Store,
     from: &str,
@@ -245,14 +249,28 @@ pub fn store_rows(
     rows: &[Row],
     at: &str,
     source: &str,
-    stored_source: Option<&str>,
 ) -> Result<(), CliError> {
     let sql = |e: rusqlite::Error| CliError::Other(format!("database: {e}"));
     let tx = store.conn.unchecked_transaction().map_err(sql)?;
-    if stored_source.is_some_and(|s| s != source) {
+    let stored: Option<String> = tx
+        .query_row("SELECT source FROM website_source WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(sql)?;
+    // Counts with no source said are of an unknown site: they go too.
+    let any: i64 = tx
+        .query_row("SELECT COUNT(*) FROM website_days", [], |r| r.get(0))
+        .map_err(sql)?;
+    if stored.as_deref() != Some(source) && (stored.is_some() || any > 0) {
         tx.execute_batch("DELETE FROM website; DELETE FROM website_days;")
             .map_err(sql)?;
     }
+    tx.execute(
+        "INSERT INTO website_source (id, source) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET source = excluded.source",
+        params![source],
+    )
+    .map_err(sql)?;
     let oldest = to
         .parse::<Date>()
         .ok()
@@ -399,18 +417,15 @@ fn read_with(
         .and_then(|v| parse(&v).map_err(|f| (if f.authz { "token" } else { "failed" }, f.why)));
     let r = match got {
         Ok((rows, partial)) => {
-            let source = format!("{account} {host}");
             store_rows(
                 store,
                 &from.to_string(),
                 &to.to_string(),
                 &rows,
                 &at,
-                &source,
-                before.source.as_deref(),
+                &source_key(account, host),
             )?;
             Read {
-                source: Some(source),
                 state: "ok".into(),
                 last_try: Some(at.clone()),
                 last_ok: Some(at),
@@ -762,7 +777,6 @@ mod tests {
             &rows,
             "2026-12-14T12:00:00Z",
             "a site.example",
-            None,
         )
         .unwrap();
         let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
@@ -806,7 +820,6 @@ mod tests {
             &[],
             "2026-12-14T13:00:00Z",
             "a site.example",
-            Some("a site.example"),
         )
         .unwrap();
         let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
@@ -822,11 +835,11 @@ mod tests {
             &[],
             "t",
             "b other.example",
-            Some("a site.example"),
         )
         .unwrap();
         let v = view_until(&cfg(), &store, 4, "2026-12-14".parse().unwrap()).unwrap();
         assert_eq!(v.days_read, 1, "only the new site's day");
+        assert_eq!(source_key("ABC", "WWW.Other.example/"), "abc other.example");
         store_rows(
             &store,
             "2026-01-01",
@@ -834,7 +847,6 @@ mod tests {
             &[],
             "t",
             "b other.example",
-            Some("b other.example"),
         )
         .unwrap();
         store_rows(
@@ -844,7 +856,6 @@ mod tests {
             &[],
             "t",
             "b other.example",
-            Some("b other.example"),
         )
         .unwrap();
         let old: i64 = store

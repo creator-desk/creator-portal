@@ -133,11 +133,16 @@ const MIGRATIONS: &[&str] = &[
     // 3 -> 4: the brand site's visits (Cloudflare Web Analytics), by UTC
     // day: the day's total (kind `total`, key ''), and by page, referrer
     // and country. `website_days` names the days a read covered, so a day
-    // with no visits reads 0 and a day never read stays missing.
+    // with no visits reads 0 and a day never read stays missing;
+    // `website_source` the account and host they were read for.
     r#"
     CREATE TABLE website_days (
         day TEXT PRIMARY KEY,
         read_at TEXT NOT NULL
+    );
+    CREATE TABLE website_source (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        source TEXT NOT NULL
     );
     CREATE TABLE website (
         day TEXT NOT NULL,

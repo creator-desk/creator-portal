@@ -63,9 +63,13 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
             let mut m = Map::new();
             for days in [7, 30, 90] {
                 let mut v = value(crate::website::view(cfg, store, days)?)?;
-                if let Some(r) = v["read"].as_object_mut() {
-                    r.remove("problem");
-                }
+                // Of the read, only these: a field added later stays on
+                // this computer until it is named here.
+                let read = &v["read"];
+                v["read"] = json!({
+                    "state": read["state"], "last_ok": read["last_ok"], "last_try": read["last_try"],
+                    "from": read["from"], "to": read["to"], "partial": read["partial"],
+                });
                 m.insert(days.to_string(), v);
             }
             Value::Object(m)
@@ -303,7 +307,8 @@ mod tests {
             (Some("failed"), 30)
         );
         assert!(
-            !doc["website"].to_string().contains("/Users/example"),
+            !doc["website"].to_string().contains("/Users/example")
+                && !doc.to_string().contains("0000000000000000000000000000dead"),
             "{}",
             doc["website"]
         );

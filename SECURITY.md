@@ -12,7 +12,7 @@
 | With `phone_messages`: your newest 10 direct-message threads, each with the other person's name, its time and its last message, as the hourly snapshot last read them. The next snapshot with it off deletes them, and so does `people forget <platform>` | `messages/<platform>.json` in the data directory |
 | Your Divoom level, points, missions and the running contest, as last read | `account/<platform>.json` in the data directory |
 | When the phone copy was last uploaded and why it was not; and how many comments waited on each platform when the Inbox was last read (numbers and times only) | `published.json` and `inbox-seen.json` in the data directory |
-| If you set up the Website section: the site's visits and page views per UTC day, in total and by page path, referring site and country (counts only), and when they were last read and why not | `portal.db` and `website.json` in the data directory |
+| If you set up the Website section: the site's visits and page views per UTC day, in total and by page path, referring site and country (counts only), the Cloudflare account id and host they were read for, and when they were last read and why not. The phone copy carries the counts and when they were read, not the account id or why a read failed | `portal.db` and `website.json` in the data directory |
 | If you set up the Website section: a Cloudflare API token that can only read the one account's analytics | the Keychain, service `piekstra.creator-portal`, account `cloudflare-analytics` |
 | If you set up the phone copy: a Google sign-in for the `drive.file` permission, and the client it uses | a sealed vault of the portal's own, its key in the Keychain |
 | Backups of the store | `backups/` in the data directory (owner-only) |
