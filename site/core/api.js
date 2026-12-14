@@ -46,6 +46,8 @@ export const api = {
   art: () => given("The art", { designs: Object.fromEntries(Object.entries(doc.art || {}).map(([slug, v]) => [slug, Object.keys(v)])) }),
   sparks: (days = 7) => given("The hourly counts", doc.sparks?.[days <= 7 ? 7 : 30]),
   reception: (days = 30) => given("Reception", doc.reception?.[days]),
+  /** The site's counts; null in a copy made before the Website source or with it off. */
+  website: (days = 30) => Promise.resolve(doc.website?.[days] || null),
   calendar: (from, to) => given("The calendar", between(doc.calendar, from, to)),
   history: (platform, post) =>
     given("This post's history", doc.history?.[`${platform}:${post}`]).then((h) => ({ platform, post, days: doc.history_days, ...h })),

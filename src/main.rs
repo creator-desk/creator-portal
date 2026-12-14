@@ -35,6 +35,7 @@ mod store;
 mod thumb;
 mod views;
 mod watcher;
+mod website;
 
 use config::{Config, LedgerCfg};
 use store::Store;
@@ -186,6 +187,9 @@ enum Command {
     /// Publish ledgers: files naming which post is which design.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// The brand site's visits (Cloudflare Web Analytics): per day, by
+    /// page, by referrer and by country.
+    Website(WebsiteArgs),
     /// Print a shell completion script.
     Completions { shell: Shell },
     /// Machine-readable capability discovery (cli-info/v1).
@@ -289,6 +293,23 @@ struct PublishArgs {
     /// error, and no dialog is raised.
     #[arg(long)]
     scheduled: bool,
+}
+
+#[derive(clap::Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+struct WebsiteArgs {
+    #[command(subcommand)]
+    cmd: Option<WebsiteCmd>,
+    /// The last N days (UTC), today included.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=184))]
+    days: i64,
+}
+
+#[derive(Subcommand, Debug)]
+enum WebsiteCmd {
+    /// Read the site's last 30 days now. At the screen: a new build's first
+    /// read of the token may ask the keychain, once.
+    Read,
 }
 
 #[derive(Subcommand, Debug)]
@@ -405,7 +426,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Snapshot(a) => {
             let cfg = config::load(cfg_path)?;
-            for p in &a.platforms {
+            for p in a.platforms.iter().filter(|p| *p != "website") {
                 cfg.platform(p)?;
             }
             let mut store = open_store()?;
@@ -432,6 +453,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                             "imported {} lines of {} ({} hourly counts)",
                             i.lines, i.path, i.counts
                         );
+                    }
+                }
+                if let Some(w) = &r.website {
+                    match &w.problem {
+                        Some(why) if w.state != "ok" => println!("website: {} ({why})", w.state),
+                        _ => println!("website: {}", w.state),
                     }
                 }
                 if let Some(e) = &r.import_error {
@@ -959,6 +986,83 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Ledger(cmd) => ledger_cmd(cli, cmd),
         Command::Completions { shell } => {
             clap_complete::generate(*shell, &mut Cli::command(), BIN, &mut std::io::stdout());
+            Ok(())
+        }
+        Command::Website(a) => {
+            let cfg = config::load(cfg_path)?;
+            let store = open_store()?;
+            if let Some(WebsiteCmd::Read) = a.cmd {
+                if website::configured(&cfg).is_none() {
+                    return Err(CliError::Usage("the Website source is not set up".into()).with_remedy(
+                        "`creator-portal config set website_account <Cloudflare account id>` and `creator-portal config set website_host <host>`",
+                    ));
+                }
+                let r = website::read(&cfg, &store, false)?;
+                output::emit(
+                    json_mode,
+                    "creator-portal-website-read",
+                    to_value(&r),
+                    |_| {
+                        match (&r.state[..], &r.from, &r.to) {
+                            ("ok", Some(f), Some(t)) => println!("read {f} to {t} (UTC days)"),
+                            _ => println!(
+                                "not read ({}): {}",
+                                r.state,
+                                r.problem.as_deref().unwrap_or("")
+                            ),
+                        }
+                        if r.partial {
+                            println!("some breakdowns reached Cloudflare's limit: their smallest entries are missing");
+                        }
+                    },
+                );
+                return if r.state == "ok" {
+                    Ok(())
+                } else {
+                    std::process::exit(if r.state == "token" || r.state == "allow" {
+                        3
+                    } else {
+                        5
+                    })
+                };
+            }
+            let v = website::view(&cfg, &store, a.days)?;
+            output::emit(json_mode, "creator-portal-website", to_value(&v), |_| {
+                if !v.configured {
+                    println!("not set up: config set website_account and website_host");
+                    return;
+                }
+                println!(
+                    "{}: {} visits, {} page views over {} days ({} read); last read {}",
+                    v.host.as_deref().unwrap_or(""),
+                    v.visits,
+                    v.views,
+                    v.days.len(),
+                    v.days_read,
+                    v.read.last_ok.as_deref().unwrap_or("never")
+                );
+                if let Some(p) = &v.read.problem {
+                    println!("last try ({}): {p}", v.read.state);
+                }
+                for (title, list) in [
+                    ("pages", &v.pages),
+                    ("from", &v.sources),
+                    ("countries", &v.countries),
+                ] {
+                    if list.is_empty() {
+                        continue;
+                    }
+                    println!("{title}:");
+                    for e in list {
+                        let k = if e.key.is_empty() {
+                            "(none said)"
+                        } else {
+                            &e.key
+                        };
+                        println!("  {:<40} {:>7} visits {:>7} views", k, e.visits, e.views);
+                    }
+                }
+            });
             Ok(())
         }
         Command::Info => {

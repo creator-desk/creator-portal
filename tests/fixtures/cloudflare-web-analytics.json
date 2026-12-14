@@ -1,0 +1,33 @@
+{
+  "data": {
+    "viewer": {
+      "accounts": [
+        {
+          "total": [
+            {"count": 41, "sum": {"visits": 30}, "dimensions": {"date": "2026-12-13"}},
+            {"count": 20, "sum": {"visits": 12}, "dimensions": {"date": "2026-12-14"}}
+          ],
+          "page": [
+            {"count": 33, "sum": {"visits": 25}, "dimensions": {"date": "2026-12-13", "requestPath": "/"}},
+            {"count": 8, "sum": {"visits": 5}, "dimensions": {"date": "2026-12-13", "requestPath": "/d/example-lake"}},
+            {"count": 20, "sum": {"visits": 12}, "dimensions": {"date": "2026-12-14", "requestPath": "/"}}
+          ],
+          "referrer": [
+            {"count": 22, "sum": {"visits": 15}, "dimensions": {"date": "2026-12-13", "refererHost": "l.instagram.com"}},
+            {"count": 11, "sum": {"visits": 10}, "dimensions": {"date": "2026-12-13", "refererHost": ""}},
+            {"count": 8, "sum": {"visits": 5}, "dimensions": {"date": "2026-12-13", "refererHost": "l.threads.net"}},
+            {"count": 7, "sum": {"visits": 5}, "dimensions": {"date": "2026-12-14", "refererHost": "www.instagram.com"}},
+            {"count": 8, "sum": {"visits": 5}, "dimensions": {"date": "2026-12-14", "refererHost": ""}},
+            {"count": 5, "sum": {"visits": 2}, "dimensions": {"date": "2026-12-14", "refererHost": "site.example"}}
+          ],
+          "country": [
+            {"count": 30, "sum": {"visits": 22}, "dimensions": {"date": "2026-12-13", "countryName": "US"}},
+            {"count": 11, "sum": {"visits": 8}, "dimensions": {"date": "2026-12-13", "countryName": "NL"}},
+            {"count": 20, "sum": {"visits": 12}, "dimensions": {"date": "2026-12-14", "countryName": "US"}}
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

@@ -59,6 +59,7 @@ const ASSETS: &[(&str, &str)] = assets![
     "/core/skin.js",
     "/core/thread.js",
     "/core/ui.js",
+    "/core/website.js",
     "/skins/console/skin.css",
     "/skins/console/skin.js",
     "/skins/gallery/skin.css",
@@ -466,6 +467,10 @@ fn get_api(state: &State, path: &str, q: &HashMap<String, String>) -> Result<Val
                 &to,
             )?)
             .unwrap()
+        }
+        "/api/website" => {
+            let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(30);
+            serde_json::to_value(crate::website::view(&cfg, &store, days)?).unwrap()
         }
         "/api/sparks" => {
             let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);

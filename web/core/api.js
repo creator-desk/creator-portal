@@ -73,6 +73,7 @@ export const api = {
   content: () => once("content", () => call("/api/content")),
   art: () => once("art", () => call("/api/art")),
   sparks: (days = 7) => once(`sparks:${days}`, () => call(`/api/sparks?${q({ days })}`)),
+  website: (days = 30) => once(`website:${days}`, () => call(`/api/website?${q({ days })}`)),
   reception: (days = 30) => once(`reception:${days}`, () => call(`/api/reception?${q({ days })}`)),
   calendar: (from, to) => once(`calendar:${from}:${to}`, () => call(`/api/calendar?${q({ from, to })}`)),
   history: (platform, post) => once(`history:${platform}:${post}`, () => call(`/api/history?${q({ platform, post })}`)),

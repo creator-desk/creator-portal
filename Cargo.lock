@@ -580,6 +580,8 @@ dependencies = [
  "pk-cli-config",
  "pk-cli-core",
  "pk-cli-drive",
+ "pk-cli-http",
+ "pk-cli-secrets",
  "pk-cli-social",
  "reqwest",
  "rusqlite",
