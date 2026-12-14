@@ -258,6 +258,7 @@ pub(crate) fn display_name(platform: &str) -> String {
         "tiktok" => "TikTok".into(),
         "youtube" => "YouTube".into(),
         "website" => "The website".into(),
+        "affiliate" => "Amazon Associates".into(),
         other => other.to_string(),
     }
 }

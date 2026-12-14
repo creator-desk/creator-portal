@@ -153,6 +153,26 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (day, kind, key)
     );
     "#,
+    // 4 -> 5: the Amazon Associates figures by local day, as `amz-assoc
+    // report daily` gives them (every day of a read is present, zeros
+    // included, so a day never read is missing); amounts in cents.
+    // `affiliate_source` the store id and currency they were read for.
+    r#"
+    CREATE TABLE affiliate_source (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        source TEXT NOT NULL
+    );
+    CREATE TABLE affiliate_days (
+        day TEXT PRIMARY KEY,
+        clicks INTEGER NOT NULL,
+        ordered INTEGER NOT NULL,
+        shipped INTEGER NOT NULL,
+        returns INTEGER NOT NULL,
+        revenue_cents INTEGER NOT NULL,
+        earnings_cents INTEGER NOT NULL,
+        read_at TEXT NOT NULL
+    );
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

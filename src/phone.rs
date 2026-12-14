@@ -75,6 +75,19 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
             Value::Object(m)
         }
     };
+    // The Associates figures: the totals for each range and when they were
+    // read, nothing more (`affiliate::phone_copy`).
+    let affiliate = match crate::affiliate::configured(cfg) {
+        None => Value::Null,
+        Some(_) => {
+            let mut m = Map::new();
+            for days in [7, 30, 90] {
+                let v = crate::affiliate::view(cfg, store, days)?;
+                m.insert(days.to_string(), crate::affiliate::phone_copy(&v));
+            }
+            Value::Object(m)
+        }
+    };
     let mut sparks = Map::new();
     for days in [7, 30] {
         sparks.insert(days.to_string(), value(views::sparks(store, days)?)?);
@@ -104,6 +117,7 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
         "calendar": calendar_copy(unwarned(value(views::calendar(store, &rec, "0000-01-01", "9999-12-31")?)?)),
         "reception": reception,
         "website": website,
+        "affiliate": affiliate,
         "sparks": sparks,
         "history": history,
         "history_days": HISTORY_DAYS,

@@ -271,6 +271,9 @@ fn last_line(s: &str) -> String {
         .collect()
 }
 
+/// The least [`FileLock::acquire`] waits.
+const GRACE: Duration = Duration::from_millis(250);
+
 /// An exclusive advisory lock on `<data>/locks/<name>.lock`, across threads
 /// and processes, released when dropped.
 pub struct FileLock {
@@ -289,6 +292,10 @@ impl FileLock {
             .write(true)
             .open(&path)
             .map_err(|e| CliError::Other(format!("cannot open {}: {e}", path.display())))?;
+        // Never less than a moment: a child another thread is starting can
+        // hold a copy of the descriptor until it execs, and a zero wait
+        // would call that a holder. A real holder holds for seconds.
+        let wait = wait.max(GRACE);
         let start = Instant::now();
         loop {
             match file.try_lock() {

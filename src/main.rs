@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 mod account;
+mod affiliate;
 mod alert;
 mod art;
 mod config;
@@ -190,6 +191,9 @@ enum Command {
     /// The brand site's visits (Cloudflare Web Analytics): per day, by
     /// page, by referrer and by country.
     Website(WebsiteArgs),
+    /// The brand's Amazon Associates figures (`amz-assoc`): clicks, items
+    /// ordered and earnings per day, and items by product.
+    Affiliate(AffiliateArgs),
     /// Print a shell completion script.
     Completions { shell: Shell },
     /// Machine-readable capability discovery (cli-info/v1).
@@ -286,7 +290,8 @@ struct SnapshotArgs {
     /// stored for the hour are kept).
     #[arg(long)]
     again: bool,
-    /// Only this platform (repeatable); `website` names the site's read.
+    /// Only this platform (repeatable); `website` names the site's read,
+    /// `affiliate` the Amazon Associates read.
     #[arg(long = "platform")]
     platforms: Vec<String>,
 }
@@ -330,6 +335,24 @@ struct WebsiteArgs {
     /// The last N days (UTC), today included.
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=184))]
     days: i64,
+}
+
+#[derive(clap::Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+struct AffiliateArgs {
+    #[command(subcommand)]
+    cmd: Option<AffiliateCmd>,
+    /// The last N days (local), today included.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=366))]
+    days: i64,
+}
+
+#[derive(Subcommand, Debug)]
+enum AffiliateCmd {
+    /// Read now, whatever the once-a-day rule says: `report daily` for the
+    /// last 90 days, `report items` for 30, then `status`. Opens a
+    /// minimized Chrome window for about 6 s a call. Never signs in.
+    Read,
 }
 
 #[derive(Subcommand, Debug)]
@@ -485,8 +508,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Snapshot(a) => {
             let cfg = config::load(cfg_path)?;
-            // `website` names the site's read beside the platforms.
-            for p in a.platforms.iter().filter(|p| *p != "website") {
+            // `website` and `affiliate` name the reads beside the platforms.
+            for p in a
+                .platforms
+                .iter()
+                .filter(|p| *p != "website" && *p != "affiliate")
+            {
                 cfg.platform(p)?;
             }
             let mut store = open_store()?;
@@ -519,6 +546,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     match &w.problem {
                         Some(why) if w.state != "ok" => println!("website: {} ({why})", w.state),
                         _ => println!("website: {}", w.state),
+                    }
+                }
+                if let Some(w) = &r.affiliate {
+                    match &w.problem {
+                        Some(why) if w.state != "ok" && w.state != "waiting" => {
+                            println!("affiliate: {} ({why})", w.state)
+                        }
+                        _ => println!("affiliate: {}", w.state),
                     }
                 }
                 if let Some(e) = &r.import_error {
@@ -1125,6 +1160,85 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             });
             Ok(())
         }
+        Command::Affiliate(a) => {
+            let cfg = config::load(cfg_path)?;
+            let store = open_store()?;
+            if let Some(AffiliateCmd::Read) = a.cmd {
+                if affiliate::configured(&cfg).is_none() {
+                    return Err(CliError::Usage("the Affiliate source is not set up".into())
+                        .with_remedy(
+                            "`creator-portal config set affiliate_profile <amz-assoc profile>`",
+                        ));
+                }
+                let r = affiliate::read(&cfg, &store, false)?;
+                output::emit(
+                    json_mode,
+                    "creator-portal-affiliate-read",
+                    to_value(&r),
+                    |_| {
+                        match (&r.state[..], &r.from, &r.to) {
+                            ("ok", Some(f), Some(t)) => println!("read {f} to {t}"),
+                            _ => println!(
+                                "not read ({}): {}",
+                                r.state,
+                                r.problem.as_deref().unwrap_or("")
+                            ),
+                        }
+                        if r.state == "ok" {
+                            if let Some(p) = &r.problem {
+                                println!("partly: {p}");
+                            }
+                        }
+                        if let Some(fix) = &r.remedy {
+                            println!("to fix: {fix}");
+                        }
+                    },
+                );
+                return if r.state == "ok" {
+                    Ok(())
+                } else {
+                    std::process::exit(if r.state == "signin" { 3 } else { 5 })
+                };
+            }
+            let v = affiliate::view(&cfg, &store, a.days)?;
+            output::emit(json_mode, "creator-portal-affiliate", to_value(&v), |_| {
+                if !v.configured {
+                    println!("not set up: config set affiliate_profile");
+                    return;
+                }
+                let t = &v.totals;
+                println!(
+                    "{}: {} clicks, {} items ordered, {} {} earned over {} days ({} read); last read {}",
+                    v.store_id.as_deref().unwrap_or("(never read)"),
+                    t.clicks,
+                    t.items_ordered,
+                    t.earnings,
+                    v.currency.as_deref().unwrap_or(""),
+                    v.days.len(),
+                    v.days_read,
+                    v.read.last_ok.as_deref().unwrap_or("never")
+                );
+                if let Some(p) = &v.read.problem {
+                    println!("last try ({}): {p}", v.read.state);
+                }
+                if let Some(fix) = &v.read.remedy {
+                    println!("to fix: {fix}");
+                }
+                for n in &v.notices {
+                    println!("Amazon says ({}): {}", n.kind, n.text);
+                }
+                if let Some(i) = &v.items {
+                    println!("products, {} to {}:", i.from, i.to);
+                    for p in &i.list {
+                        println!(
+                            "  {:<50} {:>5} clicks {:>4} ordered {:>9} earned",
+                            p.title, p.clicks, p.items_ordered, p.earnings
+                        );
+                    }
+                }
+            });
+            Ok(())
+        }
         Command::Info => {
             let info = CliInfo::new(
                 BIN,
@@ -1154,6 +1268,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "drive",
                     "ledger",
                     "website",
+                    "affiliate",
                 ],
             )
             .with_build(pk_cli_core::build_info!());

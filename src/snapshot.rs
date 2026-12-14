@@ -210,6 +210,9 @@ pub struct SnapshotRun {
     /// The brand site's read, when it is set up and was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub website: Option<crate::website::Read>,
+    /// The Amazon Associates read, when it is set up and was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affiliate: Option<crate::affiliate::Read>,
 }
 
 /// How old a watcher's counts log may be and still stand in for the
@@ -270,6 +273,19 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
             ..crate::website::last(&store.dir)
         })
     });
+    // The Associates figures: a minimized Chrome window per call, so at
+    // most once a day (`affiliate.rs`).
+    let affiliate = (crate::affiliate::configured(cfg).is_some()
+        && (opts.only.is_empty() || opts.only.iter().any(|p| p == "affiliate")))
+    .then(|| {
+        crate::affiliate::read(cfg, store, opts.scheduled).unwrap_or_else(|e| {
+            crate::affiliate::Read {
+                state: "failed".into(),
+                problem: Some(e.to_string()),
+                ..crate::affiliate::last(&store.dir)
+            }
+        })
+    });
     let backup = store.daily_backup()?.map(|p| p.display().to_string());
     // Only unattended: a person at the screen sees the run's results.
     let (alert, followers) = if opts.scheduled {
@@ -292,6 +308,18 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
                 news.push(result("website", state, w.problem.clone()));
             }
         }
+        // A sign-in Amazon asks for is expected on some days and shows on
+        // the card; an address that changed needs a new `amz-assoc`.
+        if let Some(a) = &affiliate {
+            let state = match a.state.as_str() {
+                "ok" => Some("ok"),
+                "endpoint" | "missing" => Some("failed"),
+                _ => None,
+            };
+            if let Some(state) = state {
+                news.push(result("affiliate", state, a.problem.clone()));
+            }
+        }
         (
             crate::alert::after_run(cfg, store, &hour, &news),
             crate::followers::after_run(cfg, store, &local),
@@ -309,6 +337,7 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         alert,
         followers,
         website,
+        affiliate,
     })
 }
 
