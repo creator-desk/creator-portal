@@ -51,6 +51,8 @@ install: SIGN_TARGET = $${CARGO_INSTALL_ROOT:-$$HOME/.cargo}/bin/$(BIN)
 install:
 	$(CARGO) install --path . --locked --force
 	@$(SIGN)
+	@# A running server agent keeps the old binary until it restarts.
+	@"$(SIGN_TARGET)" serve agent restart
 
 dev: SIGN_TARGET = target/debug/$(BIN)
 dev:
@@ -76,7 +78,8 @@ smoke: build
 	@for c in serve snapshot status designs posts history reception calendar inbox reply link release \
 		backup "schedule install" "schedule remove" "schedule status" "config show" "config path" \
 		publish "publish status" "publish schedule install" "publish schedule remove" \
-		"publish schedule status" "drive login" "drive status" "drive logout" "drive folder create" \
+		"publish schedule status" "serve agent install" "serve agent remove" "serve agent status" "serve agent restart" \
+		"drive login" "drive status" "drive logout" "drive folder create" \
 		"config set" "ledger list" "ledger add" "ledger remove" completions info; do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done
 	@echo "smoke ok"

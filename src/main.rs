@@ -246,6 +246,33 @@ struct ServeArgs {
     /// Open the page in the default browser.
     #[arg(long)]
     open: bool,
+    #[command(subcommand)]
+    cmd: Option<ServeCmd>,
+}
+
+#[derive(Subcommand, Debug)]
+enum ServeCmd {
+    /// The launchd agent that keeps a read-only server running.
+    #[command(subcommand)]
+    Agent(AgentCmd),
+}
+
+#[derive(Subcommand, Debug)]
+enum AgentCmd {
+    /// Install and start the agent (`serve --port N`, read-only), replacing
+    /// a loaded one.
+    Install {
+        /// Port on 127.0.0.1 (default from the config, else 8765).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Stop the agent and remove it.
+    Remove,
+    /// Whether the agent is installed and running, on which port.
+    Status,
+    /// Restart a loaded agent on the installed binary (`make install` does
+    /// this); nothing to do when none is loaded.
+    Restart,
 }
 
 #[derive(clap::Args, Debug)]
@@ -399,6 +426,38 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     let json_mode = cli.common.json;
     let cfg_path = cli.config.as_deref();
     match &cli.command {
+        Command::Serve(ServeArgs {
+            cmd: Some(ServeCmd::Agent(cmd)),
+            port,
+            writes,
+            open,
+        }) => {
+            let refused = if *writes {
+                Some("--writes can't be used with `serve agent`: the agent is always read-only")
+            } else if *open {
+                Some("--open can't be used with `serve agent`: the agent opens no page")
+            } else if port.is_some() {
+                Some("--port goes after the subcommand: `serve agent install --port N`")
+            } else {
+                None
+            };
+            if let Some(why) = refused {
+                return Err(CliError::Usage(why.into()));
+            }
+            let s = match cmd {
+                AgentCmd::Install { port } => {
+                    let cfg = config::load(cfg_path)?;
+                    schedule::agent_install(port.unwrap_or(cfg.port()), cfg_path)?
+                }
+                AgentCmd::Remove => schedule::agent_remove()?,
+                AgentCmd::Status => schedule::agent_status()?,
+                AgentCmd::Restart => schedule::agent_restart()?,
+            };
+            output::emit(json_mode, "creator-portal-serve-agent", to_value(&s), |v| {
+                output::kv(v, 0)
+            });
+            Ok(())
+        }
         Command::Serve(a) => {
             let cfg = config::load(cfg_path)?;
             let opts = server::Options {

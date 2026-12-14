@@ -587,8 +587,25 @@ creator-portal config set plan_dir ~/path/to/plan      # where calendar.yaml liv
 creator-portal ledger add ~/path/to/published.json --platform divoom --id-key gallery_id
 creator-portal snapshot         # the first run, at the screen
 creator-portal schedule install # then hourly
-creator-portal serve --open     # read-only; add --writes to reply from the page
+creator-portal serve agent install --port 8766  # a read-only server, kept running
+creator-portal serve --open     # or by hand; add --writes to reply from the page
 ```
+
+`serve agent install` adds a launchd agent, `com.piekstra.creator-portal.serve`,
+that starts `creator-portal serve --port N` at login and again whenever it
+stops. It is always read-only: replies still need `serve --writes`, started
+by hand on another port. Its log is `serve.log` in the data directory's
+`logs` folder. `make install` restarts a loaded agent on the new binary; to
+restart it after installing any other way:
+
+```sh
+creator-portal serve agent restart
+# or: launchctl kickstart -k gui/$(id -u)/com.piekstra.creator-portal.serve
+```
+
+`serve agent status` says whether the port answers. While another program
+holds the port, the agent tries again every 10 seconds and writes one line
+to `serve.log` each time.
 
 `creator-portal config show` prints every setting with its default.
 Settings live in `~/.config/creator-portal/config.json`
@@ -683,6 +700,7 @@ any later ledger or calendar entry for the post outranks it.
 | `release <platform>` | Lift a hold |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
+| `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
 | `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |
