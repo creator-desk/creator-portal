@@ -558,7 +558,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | Key | What it is |
 |---|---|
 | `plan_dir` | A folder with `calendar.yaml`: dated entries, each a design with its series and a planned time per platform (`pixoo-studio-calendar/v1`). Name the copy your posting job reads: in another checkout the plan can be days behind |
-| `scheduler_state` | The posting scheduler's state file (JSON with `posts` keyed `<platform>/<design>`: each send's state, error, post id and address, and `live` once the scheduler found the post on its platform). The calendar reads it as evidence, and its addresses join a post sent under another id (TikTok, through Buffer) |
+| `scheduler_state` | The posting scheduler's state file (JSON with `posts` keyed `<platform>/<design>`: each send's state, error, post id and address, and `live` once the scheduler found the post on its platform). The calendar reads it as evidence, and its addresses join a post sent under another id (TikTok, through Buffer). A path that cannot be read is a warning, never "nothing sent" |
 | `ledgers` | Publish ledgers (`ledger add`): JSON whose top-level keys are design slugs, with post ids under a key you name, at any depth |
 | `watcher_log`, `watcher_state` | A community watcher's events log (`YYYY-MM-DD HH:MM KIND detail` lines) and its state file, shown beside the inbox |
 | `watcher_stats`, `watcher_platform` | That watcher's counts log (JSON lines, `{"v": 1, "at", "followers", "posts": [...]}`), imported by each snapshot and used in place of the portal's own read while it is current; the platform it watches (default `divoom`) |
@@ -597,7 +597,15 @@ it (each with the link and the time it was found). It is **failed** only
 when the scheduler recorded a failure and no post is found. Once its time
 has passed with neither, it is **not confirmed yet**, with the reason: what
 the scheduler recorded, and when the platform was last read. The calendar
-says when each platform and the scheduler were last checked.
+says when each platform and the scheduler were last checked, and says
+beside the view when the scheduler's records are more than three hours old
+or cannot be read. The scheduler's own error text shows on this computer
+only (`error`); the phone copy carries the state and the reason, not it.
+
+A slot's `state` in `calendar --json` and the page's calendar is one of
+`out`, `planned`, `due`, `failed` and `unconfirmed`. Before the scheduler's
+records were read, a past slot with no joined post was `missed`; it is now
+`unconfirmed`, or `failed` on a failure the scheduler recorded.
 
 The portal never infers a design from a post's own title or caption. It
 suggests, and you confirm: the calendar view offers a likely post for a

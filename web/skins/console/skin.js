@@ -854,7 +854,7 @@ function slotPill({ sl, e, day, time: t }) {
   const off = sl.off_by_minutes;
   const views = sl.post?.counts?.views;
   const found = sl.state === "out" && sl.seen_at ? `Found on ${pname(sl.platform)} ${ago(sl.seen_at)}${sl.seen_by === "scheduler" ? " by the scheduler" : ""}` : null;
-  const tip = [sl.caption, sl.post && `${sl.post.title || sl.post.id}: views ${isNum(views) ? fmt.format(views) : DASH}, read ${ago(sl.post.as_of)}`, found, sl.reason].filter(Boolean).join("\n");
+  const tip = [sl.caption, sl.post && `${sl.post.title || sl.post.id}: views ${isNum(views) ? fmt.format(views) : DASH}, read ${ago(sl.post.as_of)}`, found, sl.reason, sl.error && `The scheduler said: ${sl.error}`].filter(Boolean).join("\n");
   const dot = h("span", { class: `dot ${tone}`, "aria-hidden": "true" });
   const pill = h(
     "span",

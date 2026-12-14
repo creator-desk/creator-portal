@@ -716,7 +716,7 @@ function drawSchedule(body, cal, start, end) {
           const [lab, tone] = SLOT[x.state] || [x.state, "neutral"];
           const slot = h(
             "a",
-            { class: `pn-slot st-${tone}`, href: x.post ? href({ view: "post", platform: x.post.platform, id: x.post.id }) : x.state === "out" && x.url ? x.url : href(entryRoute(x.e)) },
+            { class: `pn-slot st-${tone}`, href: x.post ? href({ view: "post", platform: x.post.platform, id: x.post.id }) : x.state === "out" && x.url ? x.url : href(entryRoute(x.e)), ...(!x.post && x.state === "out" && x.url ? { target: "_blank", rel: "noopener" } : {}) },
             bezel({ slug: x.e.design, size: "xxs", offLabel: "" }),
             h("span", { class: "pn-slot-text" }, h("span", { class: "pn-slot-time" }, x.at), h("span", { class: "pn-slot-state" }, toneDot(tone), lab)),
           );
@@ -727,6 +727,7 @@ function drawSchedule(body, cal, start, end) {
           if (x.post) rows.push({ label: `views, read ${ago(x.post.as_of)}`, value: count(x.post.counts.views) });
           if (x.state === "out" && x.seen_at) rows.push({ label: x.seen_by === "scheduler" ? "found by the scheduler" : "found", value: ago(x.seen_at) });
           if (x.reason) rows.push({ label: "Why", value: x.reason });
+          if (x.error) rows.push({ label: "The scheduler said", value: x.error });
           if (isNum(x.off_by_minutes) && Math.abs(x.off_by_minutes) >= 5) rows.push({ label: x.off_by_minutes > 0 ? "late" : "early", value: `${Math.abs(x.off_by_minutes)} min` });
           const tip = (at) => showTip(at, `${pname(pl)} · ${dayLabel(c.date)} ${x.at}`, rows);
           slot.addEventListener("pointermove", tip);

@@ -875,7 +875,7 @@ export function mount(root, ctx) {
           byDay.get(x.day).push(x);
         }
         for (const list of byDay.values()) list.sort((a, b) => (a.time || "").localeCompare(b.time || ""));
-        loaded = { byDay, tz: doc.timezone, checked: doc.checked || {}, schedulerChecked: doc.scheduler_checked, schedulerRead: doc.scheduler_read };
+        loaded = { byDay, tz: doc.timezone, checked: doc.checked || {}, schedulerChecked: doc.scheduler_checked };
         firstPlanned(m).then((fp) => {
           if (my !== token) return;
           const waiting = m.platforms.filter((p) => !m.active.includes(p.platform));
@@ -1007,6 +1007,7 @@ export function mount(root, ctx) {
                   sl.state === "out" && sl.url ? h("span", { class: "g-slot-seen" }, h("a", { href: sl.url, target: "_blank", rel: "noopener" }, `Open on ${pname(sl.platform)}`), sl.seen_at && !sl.post ? ` · found ${when(sl.seen_at)}${sl.seen_by === "scheduler" ? " by the scheduler" : ""}` : "") : null,
                   sl.state === "out" && !sl.url && sl.seen_at ? h("span", { class: "g-slot-seen" }, `Found ${when(sl.seen_at)}`) : null,
                   sl.reason ? h("span", { class: "g-slot-reason" }, sl.reason) : null,
+                  sl.error ? h("span", { class: "g-slot-reason" }, `The scheduler said: ${sl.error}`) : null,
                   sl.perhaps ? h("span", { class: "g-slot-post" }, `Perhaps “${sl.perhaps.title || sl.perhaps.id}”, published ${when(sl.perhaps.published_at)}`) : null,
                   sl.caption ? h("span", { class: "g-slot-caption" }, sl.caption) : null,
                 );
@@ -1034,7 +1035,7 @@ export function mount(root, ctx) {
       byTime.set(t, [...(byTime.get(t) || []), pname(p)]);
     }
     const parts = [...byTime].map(([t, names]) => `${names.join(", ")} ${t}`);
-    if (l.schedulerRead) parts.push(l.schedulerChecked ? `the scheduler ${when(l.schedulerChecked)}` : "the scheduler: no records yet");
+    if (l.schedulerChecked) parts.push(`the scheduler ${when(l.schedulerChecked)}`);
     return parts.length ? h("p", { class: "g-cal-checked" }, `Last checked: ${parts.join(" · ")}`) : null;
   }
   const addMonths = (ymd, n) => {

@@ -61,24 +61,46 @@ pub struct Sent {
 pub struct SentLog {
     pub posts: Vec<Sent>,
     pub updated_at: Option<String>,
+    /// What in the file was not as expected: said beside the view, so an
+    /// unreadable shape never passes for "nothing recorded".
+    pub warnings: Vec<String>,
 }
 
+/// Hours after which the scheduler's records are said to be old.
+pub const STALE_HOURS: i64 = 3;
+
 impl SentLog {
-    /// The record for a platform's slot of a design, planned at `at`: the
-    /// one sent for that time, else the design's only one on that platform.
+    /// The record for a platform's slot of a design planned at `at`: the
+    /// one sent for that time. Only when the slot or the record has no time
+    /// of day to compare is the design's only record on that platform taken;
+    /// a record for another time is never another slot's evidence.
     pub fn find(&self, platform: &str, design: &str, at: Option<&str>) -> Option<&Sent> {
+        let timed = |t: &str| t.parse::<jiff::civil::DateTime>().is_ok();
+        let at = at.filter(|t| timed(t));
         let mine = || {
             self.posts
                 .iter()
                 .filter(move |s| s.platform == platform && s.design == design)
         };
-        mine()
-            .find(|s| at.is_some() && s.at.as_deref() == at)
-            .or_else(|| {
-                let mut all = mine();
-                let one = all.next();
-                all.next().is_none().then_some(one).flatten()
-            })
+        if let Some(t) = at {
+            if let Some(s) = mine().find(|s| s.at.as_deref() == Some(t)) {
+                return Some(s);
+            }
+        }
+        let untimed = |s: &&Sent| at.is_none() || !s.at.as_deref().is_some_and(timed);
+        let mut all = mine().filter(untimed);
+        let one = all.next();
+        all.next().is_none().then_some(one).flatten()
+    }
+
+    /// When the scheduler last wrote its records, if that is more than
+    /// [`STALE_HOURS`] ago or it never said.
+    pub fn old_since(&self, now: jiff::Timestamp) -> Option<String> {
+        let at = self.updated_at.as_deref();
+        match at.and_then(parse_time) {
+            Some(t) if now.duration_since(t).as_hours() < STALE_HOURS => None,
+            _ => Some(at.unwrap_or("an unknown time").to_string()),
+        }
     }
 
     /// Each sent post as a ledger names it, by its id and by its address.
@@ -98,21 +120,33 @@ impl SentLog {
     }
 }
 
-/// Reads the state file; a missing file is an empty log.
+/// Reads the state file. A configured file that is missing is said, not
+/// taken for an empty log: a mistyped path must not read as "nothing sent".
 pub fn load(path: &Path) -> Result<SentLog, CliError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SentLog::default()),
-        Err(e) => {
-            return Err(CliError::Other(format!(
-                "cannot read {}: {e}",
-                path.display()
-            )))
-        }
-    };
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        CliError::Other(format!(
+            "cannot read the scheduler's state file {}: {e}",
+            path.display()
+        ))
+    })?;
     let v: Value = serde_json::from_str(&text)
         .map_err(|e| CliError::Other(format!("{} is not JSON: {e}", path.display())))?;
     Ok(parse(&v))
+}
+
+/// A time the scheduler writes, with or without its offset.
+pub fn parse_time(s: &str) -> Option<jiff::Timestamp> {
+    s.parse::<jiff::Timestamp>()
+        .ok()
+        .or_else(|| s.parse::<jiff::Zoned>().ok().map(|z| z.timestamp()))
+}
+
+/// An address fit to link to: http or https only.
+fn web(u: Option<String>) -> Option<String> {
+    u.filter(|u| {
+        let l = u.to_ascii_lowercase();
+        l.starts_with("https://") || l.starts_with("http://")
+    })
 }
 
 pub fn parse(v: &Value) -> SentLog {
@@ -123,24 +157,44 @@ pub fn parse(v: &Value) -> SentLog {
             _ => None,
         }
     };
+    let Some(top) = v.as_object() else {
+        return SentLog {
+            warnings: vec![
+                "the scheduler's state file is not a JSON object; none of its records are read"
+                    .into(),
+            ],
+            ..Default::default()
+        };
+    };
+    let updated_at = text(top, "updated_at");
+    let Some(map) = top.get("posts").and_then(Value::as_object) else {
+        return SentLog {
+            updated_at,
+            warnings: vec![
+                "the scheduler's state file has no `posts` map; none of its records are read"
+                    .into(),
+            ],
+            ..Default::default()
+        };
+    };
     let mut posts = Vec::new();
-    for (key, rec) in v
-        .get("posts")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let Some(m) = rec.as_object() else { continue };
+    let mut skipped = 0;
+    for (key, rec) in map {
+        let Some(m) = rec.as_object() else {
+            skipped += 1;
+            continue;
+        };
         let (kp, kd) = key.split_once('/').unwrap_or(("", key));
         let platform = text(m, "platform").unwrap_or_else(|| kp.to_string());
         let design = text(m, "design").unwrap_or_else(|| kd.to_string());
         if platform.is_empty() || design.is_empty() {
+            skipped += 1;
             continue;
         }
         let live = m.get("live").and_then(Value::as_object).and_then(|l| {
             Some(Live {
                 at: text(l, "at")?,
-                url: text(l, "url"),
+                url: web(text(l, "url")),
                 status: text(l, "status"),
             })
         });
@@ -148,7 +202,7 @@ pub fn parse(v: &Value) -> SentLog {
             url: live
                 .as_ref()
                 .and_then(|l| l.url.clone())
-                .or_else(|| text(m, "url")),
+                .or_else(|| web(text(m, "url"))),
             platform,
             design,
             at: text(m, "at"),
@@ -161,9 +215,16 @@ pub fn parse(v: &Value) -> SentLog {
         });
     }
     posts.sort_by(|a, b| (&a.platform, &a.design, &a.at).cmp(&(&b.platform, &b.design, &b.at)));
+    let mut warnings = Vec::new();
+    if skipped > 0 {
+        warnings.push(format!(
+            "{skipped} of the scheduler's records are not in the shape this portal reads; they are left out"
+        ));
+    }
     SentLog {
         posts,
-        updated_at: text(v.as_object().unwrap_or(&Default::default()), "updated_at"),
+        updated_at,
+        warnings,
     }
 }
 
@@ -198,26 +259,35 @@ mod tests {
             Some("https://tiktok.example/@example/video/900000000000000001"),
             "the live address names the platform's own id"
         );
-        let failed = log.find("youtube", "example-lake", None).unwrap();
+        let failed = log
+            .find("youtube", "example-lake", Some("2026-12-12T15:00"))
+            .unwrap();
         assert_eq!(
             (failed.state.as_str(), failed.live.is_none()),
             ("failed", true)
         );
         assert!(failed.error.as_deref().unwrap().contains("quota"));
-        let maybe = log.find("facebook", "example-lake", None).unwrap();
+        let maybe = log
+            .find("facebook", "example-lake", Some("2026-12-12T09:00"))
+            .unwrap();
         assert!(maybe.may_be_out);
     }
 
     #[test]
-    fn a_slot_finds_its_send_by_time_or_as_the_only_one() {
+    fn a_slot_finds_its_send_by_time_and_never_another_time_s() {
         let log = fixture();
         assert!(log
             .find("tiktok", "example-lake", Some("2026-12-12T13:00"))
             .is_some());
         assert!(
             log.find("tiktok", "example-lake", Some("2026-12-13T13:00"))
+                .is_none(),
+            "a record for another time is not this slot's"
+        );
+        assert!(
+            log.find("tiktok", "example-lake", Some("posted before 2026-12-21"))
                 .is_some(),
-            "the only one"
+            "a slot with no time of day takes the only one"
         );
         assert!(log.find("tiktok", "example-hill", None).is_none());
         assert_eq!(
@@ -227,19 +297,38 @@ mod tests {
                 .as_deref(),
             Some("900000000000000020")
         );
-        assert!(
-            log.find("instagram", "example-twice", Some("2026-12-14T09:00"))
-                .is_none(),
-            "two, neither at that time"
+        assert!(log
+            .find("instagram", "example-twice", Some("2026-12-14T09:00"))
+            .is_none());
+    }
+
+    #[test]
+    fn a_missing_file_or_an_unknown_shape_is_said_not_read_as_nothing_sent() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(load(&d.path().join("state.json")).is_err());
+        let log = parse(&serde_json::json!({"updated_at": "2026-12-14T06:00:00Z", "sends": []}));
+        assert!(log.posts.is_empty() && log.warnings[0].contains("no `posts` map"));
+        assert!(!parse(&serde_json::json!([])).warnings.is_empty());
+        assert_eq!(
+            fixture().warnings,
+            vec!["1 of the scheduler's records are not in the shape this portal reads; they are left out"]
         );
     }
 
     #[test]
-    fn a_missing_file_is_an_empty_log() {
-        let d = tempfile::tempdir().unwrap();
+    fn only_a_web_address_is_kept_and_old_records_are_said_to_be() {
+        let log = parse(
+            &serde_json::json!({"updated_at": "2026-12-14T06:00:00-05:00", "posts": {
+            "tiktok/example-lake": {"state": "sent", "post_id": "900001", "url": "javascript:alert(1)",
+                "live": {"at": "2026-12-12T14:00:00-05:00", "url": "file:///example/x"}}}}),
+        );
+        assert_eq!(log.posts[0].url, None);
+        assert_eq!(log.posts[0].live.as_ref().unwrap().url, None);
+        let t = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
+        assert_eq!(log.old_since(t("2026-12-14T12:00:00Z")), None);
         assert_eq!(
-            load(&d.path().join("state.json")).unwrap(),
-            SentLog::default()
+            log.old_since(t("2026-12-14T15:00:00Z")).as_deref(),
+            Some("2026-12-14T06:00:00-05:00")
         );
     }
 }
