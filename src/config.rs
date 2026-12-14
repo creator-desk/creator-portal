@@ -83,6 +83,11 @@ pub struct Config {
     pub plan_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ledgers: Vec<LedgerCfg>,
+    /// The posting scheduler's state file (JSON with `posts`: what it sent,
+    /// what failed, and what it has since seen live on each platform). The
+    /// calendar reads it as evidence beside the snapshots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduler_state: Option<String>,
     /// An events log another watcher writes (one line per event), shown
     /// beside the inbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,7 +193,7 @@ pub const DEFAULT_POST_LIMIT: u32 = 200;
 pub const META_EVERY: u32 = 6;
 
 /// The keys `config set` takes.
-pub const KEYS: &str = "plan_dir, watcher_log, watcher_state, watcher_stats, watcher_platform, \
+pub const KEYS: &str = "plan_dir, scheduler_state, watcher_log, watcher_state, watcher_stats, watcher_platform, \
                         port, post_limit, read_every, profile.<platform>, art, art_face, playlists, playlist_library, flow_tool, \
                         pixoo, phone_drive, alert_command, alert_blocks, \
                         followers_command, followers_blocks, followers_hour, \
@@ -347,6 +352,7 @@ impl Config {
                 }
             }
             "watcher_log" => self.watcher_log = text(value),
+            "scheduler_state" => self.scheduler_state = text(value),
             "watcher_state" => self.watcher_state = text(value),
             "watcher_stats" => self.watcher_stats = text(value),
             "watcher_platform" => self.watcher_platform = text(value),

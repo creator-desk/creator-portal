@@ -81,7 +81,7 @@ pub fn document(cfg: &Config, store: &Store, data: &Path) -> Result<Value, CliEr
         "made_at": store::now(),
         "status": {"writes": false, "platforms": status},
         "content": unwarned(value(&content)?),
-        "calendar": unwarned(value(views::calendar(store, &rec, "0000-01-01", "9999-12-31")?)?),
+        "calendar": calendar_copy(unwarned(value(views::calendar(store, &rec, "0000-01-01", "9999-12-31")?)?)),
         "reception": reception,
         "sparks": sparks,
         "history": history,
@@ -137,6 +137,22 @@ fn people(
 fn unwarned(mut v: Value) -> Value {
     if let Some(m) = v.as_object_mut() {
         m.shift_remove("warnings");
+    }
+    v
+}
+
+/// The calendar without the scheduler's own records and words: its error
+/// text can name a path or quote a tool, and is for this computer's screen.
+/// Each slot keeps its state, its link, when it was found and the reason
+/// in the portal's own words.
+fn calendar_copy(mut v: Value) -> Value {
+    for e in v["entries"].as_array_mut().into_iter().flatten() {
+        for s in e["slots"].as_array_mut().into_iter().flatten() {
+            if let Some(m) = s.as_object_mut() {
+                m.shift_remove("sent");
+                m.shift_remove("error");
+            }
+        }
     }
     v
 }
@@ -248,6 +264,39 @@ mod tests {
             assert!(!said.contains(theirs), "{theirs}");
         }
         assert!(doc["people"].is_null(), "off unless the owner turns it on");
+
+        // The scheduler's error text stays on this computer; its verdict goes.
+        let state = dir.path().join("state.json");
+        std::fs::write(
+            &state,
+            r#"{"updated_at": "2026-11-20T12:00:00-05:00", "posts": {"divoom/snowy-harbour": {"at": "2026-11-20T11:00",
+                "state": "failed", "error": "pixoo: cannot open /Users/example/private/drawing.gif"}}}"#,
+        )
+        .unwrap();
+        let mut sched = cfg.clone();
+        sched.scheduler_state = Some(state.display().to_string());
+        let local = views::calendar(
+            &store,
+            &views::records(&sched, &store).unwrap(),
+            "2026-11-20",
+            "2026-11-20",
+        )
+        .unwrap();
+        let slot = &local.entries[0].slots[0];
+        assert_eq!(
+            (slot.state, slot.error.as_deref()),
+            (
+                "failed",
+                Some("pixoo: cannot open /Users/example/private/drawing.gif")
+            )
+        );
+        let doc = document(&sched, &store, &data).unwrap();
+        let cal = doc["calendar"].to_string();
+        assert!(
+            !cal.contains("/Users/example") && !cal.contains("drawing.gif"),
+            "{cal}"
+        );
+        assert!(cal.contains("The scheduler recorded a failure."), "{cal}");
 
         // Turned on: names and words, and still no one's id.
         let mut on = cfg.clone();

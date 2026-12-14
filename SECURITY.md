@@ -71,7 +71,8 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   Drive: your designs, posts and plan, the counts each platform reported
   with their times, each platform's state, how many comments wait, and the
   art at 64 by 64 pixels, and your own Divoom level, missions and the
-  running contest. It holds no path or error text of your computer, and no
+  running contest. It holds no path or error text of your computer (a calendar
+  slot carries its state and reason, never the scheduler's error), and no
   id of anyone else. Unless you turn them on, it holds no comment and no
   name of a person who commented or follows you:
   - `phone_people` adds, for Divoom, each follower's and followed person's

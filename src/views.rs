@@ -173,6 +173,11 @@ pub struct Records {
     pub suggested_links: Vec<(String, String, String)>,
     /// Problems reading them, shown beside the view rather than failing it.
     pub warnings: Vec<String>,
+    /// What the posting scheduler recorded about each send; none when its
+    /// state file is not configured.
+    pub sent: Option<crate::sent::SentLog>,
+    /// Each platform's newest successful snapshot.
+    pub checked: BTreeMap<String, String>,
 }
 
 pub fn records(cfg: &Config, store: &Store) -> Result<Records, CliError> {
@@ -193,13 +198,66 @@ pub fn records(cfg: &Config, store: &Store) -> Result<Records, CliError> {
             Err(e) => warnings.push(e.to_string()),
         }
     }
+    // The scheduler's records name what it sent by the address it was given
+    // back, which joins a post sent under another id (TikTok, through Buffer).
+    // A file that cannot be read leaves the records unread, and says so:
+    // never "the scheduler recorded no send".
+    let sent =
+        crate::config::path(&cfg.scheduler_state).and_then(|path| match crate::sent::load(&path) {
+            Ok(log) => Some(log),
+            Err(e) => {
+                warnings.push(e.to_string());
+                None
+            }
+        });
+    let sent = sent.map(|log| crate::sent::SentLog {
+        tz: Some(calendar.tz()),
+        ..log
+    });
+    if let Some(s) = &sent {
+        warnings.extend(s.warnings.iter().cloned());
+        if let Some(at) = s.old_since(Timestamp::now()) {
+            warnings.push(format!(
+                "the scheduler last wrote its records at {at}: they may be out of date"
+            ));
+        }
+        ledger.extend(s.ledger());
+    }
+    // Each platform's newest good read, for the calendar; a store that
+    // cannot say leaves it empty and the views up.
+    let checked = last_good_reads(store).unwrap_or_else(|e| {
+        warnings.push(format!("cannot read when each platform was last read: {e}"));
+        BTreeMap::new()
+    });
     Ok(Records {
         calendar,
         ledger,
         links: store.links()?,
         suggested_links: store.suggested_links()?,
         warnings,
+        sent,
+        checked,
     })
+}
+
+/// Each platform's newest successful snapshot.
+fn last_good_reads(store: &Store) -> Result<BTreeMap<String, String>, CliError> {
+    let mut st = store
+        .conn
+        .prepare("SELECT platform, MAX(finished_at) FROM runs WHERE state = 'ok' GROUP BY platform")
+        .map_err(sql)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(sql)?;
+    let mut out = BTreeMap::new();
+    for row in rows {
+        if let (p, Some(at)) = row.map_err(sql)? {
+            out.insert(p, at);
+        }
+    }
+    Ok(out)
 }
 
 /// Every stored post with its newest counts.
@@ -921,9 +979,33 @@ pub struct SlotView {
     pub planned_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
-    /// `out` (a post went out), `planned` (still ahead), `due` (its time
-    /// passed under two hours ago), `missed` (passed and nothing went out).
+    /// From evidence: `out` (a snapshot or the scheduler found the post on
+    /// its platform), `planned` (still ahead), `due` (its time passed under
+    /// two hours ago), `failed` (the scheduler recorded a failure and no post
+    /// is found), `unconfirmed` (its time passed and neither says it is out;
+    /// `reason` says why it cannot tell). Never `failed` on a guess.
     pub state: &'static str,
+    /// Who found the post on the platform: `snapshot` (the portal's own
+    /// read) or `scheduler` (its look-up after sending).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_by: Option<&'static str>,
+    /// When it was last found there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_at: Option<String>,
+    /// Its address on the platform.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Why a `failed` or `unconfirmed` slot is so, in words of this
+    /// portal's own: never the text of an error, which can name a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The scheduler's own words for its error, shown on this computer
+    /// only: the phone copy leaves it out, with `sent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// What the scheduler recorded for this slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent: Option<crate::sent::Sent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post: Option<PostRow>,
     /// Minutes the post went out after (positive) or before the plan.
@@ -960,6 +1042,14 @@ pub struct CalendarView {
     pub from: String,
     pub to: String,
     pub entries: Vec<EntryView>,
+    /// When the portal last looked for posts on each platform: its newest
+    /// successful snapshot, keyed by platform.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub checked: BTreeMap<String, String>,
+    /// When the scheduler last wrote its records. Absent when they are not
+    /// read (`scheduler_state` unset or unreadable), or it never said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduler_checked: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -1022,6 +1112,12 @@ fn unplanned(
             planned_at: None,
             caption: None,
             state: "out",
+            seen_by: Some("snapshot"),
+            seen_at: Some(p.last_seen.clone()),
+            url: p.url.clone(),
+            reason: None,
+            error: None,
+            sent: None,
             post: Some(p.clone()),
             off_by_minutes: None,
             perhaps: None,
@@ -1047,6 +1143,7 @@ pub fn calendar(
     let now = Timestamp::now();
     let tz = rec.calendar.tz();
     let in_range = |d: &str| d >= from && d <= to;
+    let scheduler_old = rec.sent.as_ref().and_then(|s| s.old_since(now));
     let mut entries = Vec::new();
     let mut placed = HashSet::new();
     for e in &rec.calendar.entries {
@@ -1072,13 +1169,25 @@ pub fn calendar(
                         .map(|x| x.duration_since(t).as_mins()),
                     _ => None,
                 };
-                let state = match (&post, planned) {
-                    (Some(_), _) => "out",
-                    (None, Some(t)) if t > now => "planned",
-                    (None, Some(t)) if now.duration_since(t).as_hours() < 2 => "due",
-                    (None, Some(_)) => "missed",
-                    (None, None) => "planned",
-                };
+                let sent = rec
+                    .sent
+                    .as_ref()
+                    .and_then(|l| l.find(&s.platform, &e.design, Some(&s.planned_local)))
+                    .cloned();
+                let ev = evidence(
+                    post.as_ref(),
+                    sent.as_ref(),
+                    planned,
+                    now,
+                    &Seen {
+                        platform: &s.platform,
+                        checked: rec.checked.get(&s.platform).map(String::as_str),
+                        scheduler_read: rec.sent.is_some(),
+                        scheduler_old: scheduler_old.as_deref(),
+                        tz: &tz,
+                    },
+                );
+                let state = ev.state;
                 let perhaps = if post.is_none() {
                     planned.and_then(|t| {
                         posts
@@ -1102,6 +1211,15 @@ pub fn calendar(
                     planned_at: s.planned_at.clone(),
                     caption: s.caption.clone(),
                     state,
+                    seen_by: ev.seen_by,
+                    seen_at: ev.seen_at,
+                    url: ev.url,
+                    reason: ev.reason,
+                    error: sent
+                        .as_ref()
+                        .filter(|_| matches!(state, "failed" | "unconfirmed"))
+                        .and_then(|s| s.error.clone()),
+                    sent,
                     post,
                     off_by_minutes: off,
                     perhaps,
@@ -1133,8 +1251,165 @@ pub fn calendar(
         from: from.to_string(),
         to: to.to_string(),
         entries,
+        checked: rec.checked.clone(),
+        scheduler_checked: rec.sent.as_ref().and_then(|s| s.updated_at.clone()),
         warnings: rec.warnings.clone(),
     })
+}
+
+/// What a slot's status rests on.
+struct Evidence {
+    state: &'static str,
+    seen_by: Option<&'static str>,
+    seen_at: Option<String>,
+    url: Option<String>,
+    reason: Option<String>,
+}
+
+/// Where to look for a slot's post, and when each source last looked.
+struct Seen<'a> {
+    platform: &'a str,
+    /// The platform's newest successful snapshot.
+    checked: Option<&'a str>,
+    scheduler_read: bool,
+    /// When the scheduler last wrote its records, if that is long ago.
+    scheduler_old: Option<&'a str>,
+    tz: &'a TimeZone,
+}
+
+/// A time as the calendar's readers say it: "Dec 12, 9:05 AM".
+fn said(at: &str, tz: &TimeZone) -> String {
+    match crate::sent::parse_time(at) {
+        Some(t) => t
+            .to_zoned(tz.clone())
+            .strftime("%b %-d, %-I:%M %p")
+            .to_string(),
+        None => at.to_string(),
+    }
+}
+
+/// A slot's status from evidence. Still ahead or just due, it is Planned or
+/// Due now. A post found on the platform (by a snapshot, or by the scheduler
+/// after sending) is out. Failed only when the scheduler recorded a failure
+/// for this slot and no post is found. Otherwise not confirmed yet, with what
+/// each source last said, in this portal's own words: the scheduler's error
+/// text stays with the slot's `error`, for this computer only.
+fn evidence(
+    post: Option<&PostRow>,
+    sent: Option<&crate::sent::Sent>,
+    planned: Option<Timestamp>,
+    now: Timestamp,
+    seen: &Seen,
+) -> Evidence {
+    let none = |state| Evidence {
+        state,
+        seen_by: None,
+        seen_at: None,
+        url: None,
+        reason: None,
+    };
+    if let Some(p) = post {
+        return Evidence {
+            state: "out",
+            seen_by: Some("snapshot"),
+            seen_at: Some(p.last_seen.clone()),
+            url: p.url.clone(),
+            reason: None,
+        };
+    }
+    if let Some(live) = sent.and_then(|s| s.live.as_ref()) {
+        return Evidence {
+            state: "out",
+            seen_by: Some("scheduler"),
+            seen_at: Some(live.at.clone()),
+            url: live
+                .url
+                .clone()
+                .or_else(|| sent.and_then(|s| s.url.clone())),
+            reason: None,
+        };
+    }
+    match planned {
+        Some(t) if t > now => return none("planned"),
+        Some(t) if now.duration_since(t).as_hours() < 2 => return none("due"),
+        None if sent.is_none() => return none("planned"),
+        _ => {}
+    }
+    let name = crate::alert::display_name(seen.platform);
+    let looked = match seen.checked {
+        Some(t) => format!(
+            "no snapshot has found it on {name} (last read {})",
+            said(t, seen.tz)
+        ),
+        None => format!("{name} has not been read yet"),
+    };
+    let old = seen
+        .scheduler_old
+        .map(|t| {
+            format!(
+                " The scheduler's records were last written {}.",
+                said(t, seen.tz)
+            )
+        })
+        .unwrap_or_default();
+    let (state, reason) = match sent {
+        Some(s) if s.state == "failed" && !s.may_be_out => (
+            "failed",
+            format!("The scheduler recorded a failure. {}.", cap(&looked)),
+        ),
+        Some(s) if s.state == "failed" => (
+            "unconfirmed",
+            format!("The scheduler could not tell whether it went out; {looked}."),
+        ),
+        Some(s) if s.state == "sent" => (
+            "unconfirmed",
+            format!(
+                "Sent{}; the scheduler has not seen it live yet, and {looked}.",
+                s.sent_at
+                    .as_deref()
+                    .map(|t| format!(" {}", said(t, seen.tz)))
+                    .unwrap_or_default()
+            ),
+        ),
+        Some(s) if s.state == "unknown" => (
+            "unconfirmed",
+            format!("The scheduler is not sure it went out; {looked}."),
+        ),
+        Some(s) if s.state == "sending" => (
+            "unconfirmed",
+            format!("The scheduler is sending it; {looked}."),
+        ),
+        Some(s) if s.state == "pending" => (
+            "unconfirmed",
+            format!("Not sent yet; the scheduler tries again. {}.", cap(&looked)),
+        ),
+        Some(_) => (
+            "unconfirmed",
+            format!("The scheduler recorded a state this portal does not know; {looked}."),
+        ),
+        None if seen.scheduler_read => (
+            "unconfirmed",
+            format!("The scheduler recorded no send for this time, and {looked}."),
+        ),
+        None => (
+            "unconfirmed",
+            format!(
+                "{}; the scheduler's records are not read here.",
+                cap(&looked)
+            ),
+        ),
+    };
+    Evidence {
+        reason: Some(format!("{reason}{old}")),
+        ..none(state)
+    }
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// Of a design's posts on one platform, the public one published nearest the plan.
@@ -1217,6 +1492,8 @@ mod tests {
                 links: vec![],
                 suggested_links: vec![],
                 warnings: vec![],
+                sent: None,
+                checked: BTreeMap::new(),
             },
         )
     }
@@ -1416,6 +1693,131 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_is_out_on_evidence_and_failed_only_on_a_recorded_failure() {
+        let log =
+            crate::sent::parse(&serde_json::from_str(&fixture("scheduler-state.json")).unwrap());
+        let tz = TimeZone::get("America/New_York").unwrap();
+        let t = |s: &str| s.parse::<Timestamp>().unwrap();
+        let now = t("2026-12-14T11:00:00Z");
+        let seen = |platform, checked| Seen {
+            platform,
+            checked,
+            scheduler_read: true,
+            scheduler_old: None,
+            tz: &tz,
+        };
+        let planned = Some(t("2026-12-12T18:00:00Z"));
+        let read = Some("2026-12-14T10:07:00Z");
+
+        // The scheduler saw it live, before any snapshot joined it.
+        let tiktok = log.find("tiktok", "example-lake", Some("2026-12-12T13:00"));
+        let ev = evidence(None, tiktok, planned, now, &seen("tiktok", read));
+        assert_eq!((ev.state, ev.seen_by), ("out", Some("scheduler")));
+        assert_eq!(
+            ev.url.as_deref(),
+            Some("https://tiktok.example/@example/video/900000000000000001")
+        );
+        assert_eq!(ev.seen_at.as_deref(), Some("2026-12-12T14:16:00-05:00"));
+
+        // A failure the scheduler recorded, and no post found.
+        let yt = log.find("youtube", "example-lake", None);
+        let ev = evidence(None, yt, planned, now, &seen("youtube", read));
+        assert_eq!(ev.state, "failed");
+        assert_eq!(
+            ev.reason.as_deref(),
+            Some("The scheduler recorded a failure. No snapshot has found it on YouTube (last read Dec 14, 5:07 AM)."),
+            "the portal's words; the scheduler's error stays in `error`"
+        );
+        // Still ahead, a recorded failure does not make it Failed.
+        let ahead = evidence(
+            None,
+            yt,
+            Some(t("2026-12-15T00:00:00Z")),
+            now,
+            &seen("youtube", read),
+        );
+        assert_eq!(ahead.state, "planned");
+
+        // A failure that may have gone out is not one.
+        let fb = log.find("facebook", "example-lake", None);
+        let ev = evidence(None, fb, planned, now, &seen("facebook", read));
+        assert_eq!(ev.state, "unconfirmed");
+        assert!(ev
+            .reason
+            .unwrap()
+            .starts_with("The scheduler could not tell whether it went out"));
+
+        // Sent, not yet seen by anyone: not confirmed, never failed.
+        let th = log.find("threads", "example-lake", None);
+        let ev = evidence(None, th, planned, now, &seen("threads", None));
+        assert_eq!(ev.state, "unconfirmed");
+        assert_eq!(
+            ev.reason.as_deref(),
+            Some("Sent Dec 12, 8:00 AM; the scheduler has not seen it live yet, and Threads has not been read yet.")
+        );
+
+        // Nothing recorded, the time long past: still only not confirmed.
+        let ev = evidence(None, None, planned, now, &seen("instagram", read));
+        assert_eq!(ev.state, "unconfirmed");
+        assert!(ev
+            .reason
+            .unwrap()
+            .starts_with("The scheduler recorded no send for this time"));
+        // Records long unwritten say so.
+        let old = Seen {
+            scheduler_old: Some("2026-12-13T06:00:00-05:00"),
+            ..seen("instagram", read)
+        };
+        let ev = evidence(None, None, planned, now, &old);
+        assert!(ev
+            .reason
+            .unwrap()
+            .ends_with("The scheduler's records were last written Dec 13, 6:00 AM."));
+
+        // Ahead, or just due, whatever the scheduler says.
+        assert_eq!(
+            evidence(
+                None,
+                None,
+                Some(t("2026-12-15T00:00:00Z")),
+                now,
+                &seen("tiktok", read)
+            )
+            .state,
+            "planned"
+        );
+        assert_eq!(
+            evidence(
+                None,
+                None,
+                Some(t("2026-12-14T10:00:00Z")),
+                now,
+                &seen("tiktok", read)
+            )
+            .state,
+            "due"
+        );
+    }
+
+    #[test]
+    fn a_post_sent_under_another_id_joins_by_the_address_the_scheduler_kept() {
+        let log =
+            crate::sent::parse(&serde_json::from_str(&fixture("scheduler-state.json")).unwrap());
+        let ledger = log.ledger();
+        let mut urls = plan::Addresses::default();
+        urls.add(
+            "tiktok",
+            "https://www.tiktok.example/@example/video/900000000000000001",
+            "900000000000000001",
+        );
+        let j = plan::joins(&[], &[], &ledger, &Calendar::default(), &urls);
+        assert_eq!(
+            j[&("tiktok".into(), "900000000000000001".into())].design,
+            "example-lake"
+        );
+    }
+
+    #[test]
     fn the_calendar_shows_what_went_out_against_the_plan() {
         let (_d, store, rec) = setup();
         let v = calendar(&store, &rec, "2026-11-01", "2026-12-31").unwrap();
@@ -1558,6 +1960,8 @@ mod tests {
                 links: vec![],
                 suggested_links: vec![],
                 warnings: vec![],
+                sent: None,
+                checked: BTreeMap::new(),
             };
             let cfg = Config {
                 post_limit,

@@ -436,6 +436,10 @@ a.g-tile:hover .g-pill-flag, a.g-tile:focus-visible .g-pill-flag, .g-pill-flag.g
 .g-slot-plat { display: inline-flex; align-items: center; gap: 7px; }
 .g-slot-post, .g-slot-caption { grid-column: 2 / -1; font-size: 12px; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .g-slot-post .cp-num { color: var(--text); font-weight: 600; }
+.g-slot-seen, .g-slot-reason { grid-column: 2 / -1; font-size: 12px; color: var(--text-2); }
+.g-slot-seen a { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.g-slot-reason { color: var(--text-2); }
+.g-cal-checked { margin: 4px 0 14px; font-size: 12px; color: var(--text-3); }
 
 /* ---- inbox ---- */
 .g-ask { display: grid; justify-items: start; gap: 12px; max-width: 560px; padding: 28px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
