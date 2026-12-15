@@ -320,7 +320,8 @@ A scheduled run never calls a tool in a way that could put up a dialog:
   untouched since its signature was last read: the same device, inode, size,
   and modification and change times. Otherwise, or when the key check
   itself gives no answer in 30 seconds, that run leaves the platform alone
-  and the next hourly run tries again, with no hold and no alert. After
+  and the next hourly run tries again, with no hold and no alert. (A tool
+  that cannot be started at all shows as "Failed".) After
   three such runs in a row it shows as "Tool could not be checked" and the
   alerts tell it once.
 - When a call runs out of time, most likely on such a dialog, the platform
@@ -381,7 +382,9 @@ sends no test. Each message is written for a person on a phone:
   command's own `--profile`), where the keychain may ask once: choose
   Always Allow. It posts nothing. For a tool with no `auth key`, or to see a
   message arrive in a new channel, `creator-portal alert "<text>"` posts
-  that text and allows the command. One that runs out of time (30 seconds) is not called unattended
+  that text and allows the command. When `codesign` gives no answer about
+  the tool in 5 seconds, `alert` and `followers --send` stop before posting
+  and allow nothing: run them again. One that runs out of time (30 seconds) is not called unattended
   again until it has run interactively once more.
 - An alert that fails does not fail the run, and is in its output (`alert`
   in `--json`, a warning otherwise). `creator-portal status` says whether

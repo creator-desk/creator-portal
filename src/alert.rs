@@ -1055,6 +1055,36 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_whose_signature_cannot_be_read_is_neither_allowed_nor_posted_through() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let tool = script(d.path(), r#"echo "$*" >> "$0.sent""#);
+        let posted = || PathBuf::from(format!("{}.sent", tool.display())).exists();
+        let mut cfg = Config::default();
+        cfg.set("alert_command", &tool.display().to_string())
+            .unwrap();
+        let slow = tool.with_extension("no-answer");
+        std::fs::write(&slow, "").unwrap();
+        for e in [
+            send_now(&cfg, &store, "a text").unwrap_err(),
+            allow(&cfg, &store).unwrap_err(),
+        ] {
+            assert!(e.to_string().contains("codesign gave no answer"), "{e}");
+        }
+        assert!(!posted());
+        let approval = || approval(&cfg.alert_command, BINARY_KEY, &store);
+        assert!(matches!(approval(), Approval::Unreadable(_)));
+
+        // Once allowed, the same file stays allowed while it cannot be read.
+        std::fs::remove_file(&slow).unwrap();
+        assert!(matches!(approval(), Approval::NotAllowed(_)));
+        send_now(&cfg, &store, "a text").unwrap();
+        assert!(posted());
+        std::fs::write(&slow, "").unwrap();
+        assert!(matches!(approval(), Approval::Allowed(_)));
+    }
+
+    #[test]
     fn allowing_the_tool_has_it_read_its_key_and_posts_nothing() {
         let d = tempfile::tempdir().unwrap();
         let store = Store::open(&d.path().join("data")).unwrap();

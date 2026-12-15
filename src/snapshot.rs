@@ -61,6 +61,8 @@ pub(crate) enum KeyFault {
     /// The check did not finish. It can raise no dialog, so this says
     /// nothing about the key: the Mac had too much to do, most likely.
     NoAnswer(String),
+    /// The tool itself could not be started, which waiting does not mend.
+    NoStart(String),
     /// It refused the profile, before it read any key.
     Profile(runner::Outcome),
 }
@@ -119,7 +121,7 @@ pub(crate) fn key_reads_for_good(
 ) -> Result<(), String> {
     let command = ["auth", "key", "--json"];
     key_reads(path, &command, args, hash, NEED_SIGNATURE, KEY_ASK_TIMEOUT).map_err(|f| match f {
-        KeyFault::Unsure(why) | KeyFault::NoAnswer(why) => why,
+        KeyFault::Unsure(why) | KeyFault::NoAnswer(why) | KeyFault::NoStart(why) => why,
         KeyFault::Profile(o) => o.describe(),
     })
 }
@@ -201,8 +203,8 @@ fn key_reads(
             "its key check gave no answer in {} s",
             d.as_secs()
         ))),
-        runner::Raw::Missing(p) => Err(format!("{p} is not installed").into()),
-        runner::Raw::CouldNotStart(e) => Err(KeyFault::NoAnswer(format!(
+        runner::Raw::Missing(p) => Err(KeyFault::NoStart(format!("{p} is not installed"))),
+        runner::Raw::CouldNotStart(e) => Err(KeyFault::NoStart(format!(
             "its key check could not start: {e}"
         ))),
     }
@@ -589,6 +591,11 @@ fn one(
                 return Ok(r);
             }
             Err(KeyFault::NoAnswer(why)) => return unsure(store, &why),
+            Err(KeyFault::NoStart(why)) => {
+                let r = result(&p.name, "failed", Some(format!("{}: {why}", p.program)));
+                record(store, &r)?;
+                return Ok(r);
+            }
             Err(KeyFault::Unsure(why)) => {
                 let reason = format!(
                     "{}{with} is a build that has not run here interactively yet, and {why}; its keychain may ask for permission. \
@@ -1369,7 +1376,7 @@ fi
         };
         let quiet = |path: &Path, hash: Option<&str>, need: bool| {
             key_reads_quietly(path, &[], hash, need).map_err(|e| match e {
-                KeyFault::Unsure(why) | KeyFault::NoAnswer(why) => why,
+                KeyFault::Unsure(why) | KeyFault::NoAnswer(why) | KeyFault::NoStart(why) => why,
                 KeyFault::Profile(o) => panic!("{}", o.describe()),
             })
         };
@@ -1563,6 +1570,20 @@ fi
         assert_eq!(r.platforms[0].state, "unchecked");
         assert!(store.hold("youtube").unwrap().is_none());
         assert_eq!(store.last_call_hour("youtube").unwrap(), None);
+
+        // One that cannot start at all has failed, and says why.
+        // (No such interpreter, then one that may not be run.)
+        for (by, why) in [
+            ("/no/such/one", "is not installed"),
+            ("/", "could not start"),
+        ] {
+            std::fs::write(&yt, format!("#!{by}\n")).unwrap();
+            let r = run(&cfg, &mut store, &opts).unwrap();
+            let detail = r.platforms[0].detail.clone().unwrap();
+            assert_eq!(r.platforms[0].state, "failed", "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            assert!(store.hold("youtube").unwrap().is_none());
+        }
     }
 
     #[test]
