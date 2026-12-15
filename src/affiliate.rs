@@ -8,8 +8,8 @@
 //! could not open its window (exit 1), holds the source until the next
 //! day, and a "try later" (exit 5) is tried again at most [`TRIES_A_DAY`]
 //! times a day. An address Amazon changed (`report_endpoint`) holds it
-//! until `amz-assoc` itself changes. `creator-portal affiliate read` at the
-//! screen reads at once.
+//! until `amz-assoc` itself changes. `creator-portal affiliate read` run
+//! interactively reads at once.
 //!
 //! A read is three calls in a row, each logged in `affiliate-runs.jsonl`
 //! with its exit code: `report daily` for the last [`READ_DAYS`] days, then

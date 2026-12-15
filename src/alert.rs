@@ -215,8 +215,8 @@ pub(crate) fn approval(cmd: &[String], key: &str, store: &Store) -> Approval {
             Approval::Allowed(path)
         }
         Ok(_) => Approval::NotAllowed(format!(
-            "this {key} (this build of {program}, with these arguments) has not run here at the \
-             screen yet; its first keychain read may ask for permission"
+            "this {key} (this build of {program}, with these arguments) has not run here \
+             interactively yet; its first keychain read may ask for permission"
         )),
     }
 }

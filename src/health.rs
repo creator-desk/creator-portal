@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     #[test]
-    fn an_alert_or_followers_command_not_allowed_at_the_screen_is_a_stop() {
+    fn an_alert_or_followers_command_not_allowed_interactively_is_a_stop() {
         let d = temp();
         let store = Store::open(&d.path().join("data")).unwrap();
         let tool = d.path().join("notify");
