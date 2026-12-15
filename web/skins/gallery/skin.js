@@ -1244,7 +1244,7 @@ export function mount(root, ctx) {
           { class: "g-ask" },
           icon("inbox", 22),
           h("h2", {}, "Read the comments now?"),
-          h("p", {}, "The inbox is read when you ask: each platform's command-line tool is run to list the comments on your posts. That includes a platform held for you: its sign-in may ask for your password, so read it at the screen."),
+          h("p", {}, "The inbox is read when you ask: each platform's command-line tool is run to list the comments on your posts. That includes a platform held for you: its sign-in may ask for your password."),
           h("button", { type: "button", class: "g-btn cp-primary", onclick: start }, "Read the comments"),
         ),
       );

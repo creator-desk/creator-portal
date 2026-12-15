@@ -97,7 +97,7 @@ function stopList(stops) {
         h("strong", {}, s.what),
         h("span", { class: "cp-muted" }, ` · ${SOURCES[s.source] || s.source}`),
         h("div", {}, s.why),
-        s.remedy ? h("div", {}, "At the screen: ", h("code", {}, s.remedy)) : null,
+        s.remedy ? h("div", {}, "Run by hand: ", h("code", {}, s.remedy)) : null,
         h("div", { class: "cp-muted" }, toldWords(s)),
       ),
     ),

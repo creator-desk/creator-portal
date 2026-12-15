@@ -159,7 +159,7 @@ export function refreshButton(reload, { label = "Refresh" } = {}) {
         "div",
         {},
         h("p", {}, "This runs each platform's command-line tool, stores this hour, and takes up to a few minutes."),
-        h("p", { class: "cp-muted" }, "A platform held for you runs now, at the screen: its sign-in may ask for your password."),
+        h("p", { class: "cp-muted" }, "A platform held for you runs now, interactively: its sign-in may ask for your password."),
         h("p", { class: "cp-muted" }, "A platform read every few hours, as Instagram, Facebook and Threads are by default, waits its turn; creator-portal snapshot --platform <name> reads one now."),
       ),
       actions: [

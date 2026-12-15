@@ -83,7 +83,7 @@ export const api = {
   /** The account's level and the running contest, as the snapshot last read them; runs no tool. */
   account: () => once("account", () => call("/api/account")),
   playlists: () => once("playlists", () => call("/api/playlists")),
-  /** Measure the cuts again; with live, also read the account's lists (signs in: at the screen only). */
+  /** Measure the cuts again; with live, also read the account's lists (signs in: interactive runs only). */
   refreshPlaylists: async (live = false) => {
     const r = await call("/api/playlists/refresh", { live });
     forget("playlists");

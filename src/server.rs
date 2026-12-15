@@ -664,7 +664,7 @@ fn post_api(state: &State, path: &str, body: Value) -> (u16, Value) {
             (200, serde_json::to_value(r).unwrap())
         }
         // Both run a platform's tool, which may ask for the Keychain: only
-        // when the page asks, at the screen. Neither changes anything there.
+        // when the page asks, interactively. Neither changes anything there.
         "/api/thread" => {
             let t: ThreadBody = match serde_json::from_value(body) {
                 Ok(t) => t,

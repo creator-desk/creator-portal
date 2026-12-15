@@ -11,7 +11,7 @@
 //! service `piekstra.creator-portal`, account `cloudflare-analytics`. A
 //! scheduled run reads it with the keychain's dialogs off: an item that
 //! would need a person holds the source, and `creator-portal website read`
-//! at the screen allows it once. Cloudflare's numbers are counts over all
+//! interactively allows it once. Cloudflare's numbers are counts over all
 //! visitors; nothing per visitor is asked for or kept.
 
 use std::path::{Path, PathBuf};
@@ -328,7 +328,7 @@ fn token(scheduled: bool) -> Result<Secret, (&'static str, String)> {
             Ok(QuietRead::Absent | QuietRead::AbsentLocked) => Err(none()),
             Ok(QuietRead::NeedsPerson) => Err((
                 "allow",
-                format!("the keychain asks before this build reads the token: run `{ALLOW}` at the screen"),
+                format!("the keychain asks before this build reads the token: run `{ALLOW}` interactively"),
             )),
             Ok(_) => Err(("allow", format!("the keychain cannot be read without asking: run `{ALLOW}`"))),
             Err(e) => Err(("failed", e.to_string())),

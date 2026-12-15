@@ -297,8 +297,8 @@ pub struct AgentStatus {
     pub restarted: Option<bool>,
 }
 
-/// The server's plist. Never `--writes`: replies stay a choice made at the
-/// screen, for one run.
+/// The server's plist. Never `--writes`: replies stay a choice made in an
+/// interactive run, for that run.
 pub fn serve_plist(
     program: &Path,
     port: u16,

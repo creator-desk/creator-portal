@@ -1,6 +1,6 @@
 //! Playlists: the plan's file of playlists and custom pages (their names,
 //! descriptions and intended order), each item's post and design with its
-//! newest counts, the account's own lists as last read at the screen, and
+//! newest counts, the account's own lists as last read interactively, and
 //! how big each cut between neighbours is, from the plan tool's flow
 //! document.
 //!
@@ -109,7 +109,7 @@ pub struct Playlists {
     /// The plan's file, when one is configured and read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
-    /// When the account's lists were last read, at the screen.
+    /// When the account's lists were last read, interactively.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_read_at: Option<String>,
     /// When the flow document was made, and its thresholds.
@@ -572,7 +572,7 @@ fn pixoo(cfg: &Config) -> Result<PathBuf, String> {
 }
 
 /// Read the account's lists with the platform tool. It signs in with the
-/// Keychain, so this runs only when a person asks, at the screen. It holds
+/// Keychain, so this runs only when a person asks, interactively. It holds
 /// the platform's lock throughout, as every signed-in call does, so it never
 /// overlaps the hourly snapshot or a reply. The tool is given the profile
 /// of the platform whose lists these are, also when that platform is

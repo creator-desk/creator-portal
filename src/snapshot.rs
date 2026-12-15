@@ -1,7 +1,7 @@
 //! One snapshot: every platform's accounts and posts, read through its CLI
 //! and stored for the current hour.
 //!
-//! A scheduled run (launchd, nobody at the screen) never raises a dialog.
+//! A scheduled run (launchd, non-interactive) never raises a dialog.
 //! It does not call a platform that is held for a person. When the CLI's
 //! binary changed since a person last let it run, it first asks that build
 //! `auth key --no-dialog --json` (with the platform's profile), which reads
@@ -11,7 +11,7 @@
 //! command) it holds the platform, as it does when a call ran out of time
 //! (most likely waiting on a dialog). A tool that refuses the profile there
 //! is not held: the state is `profile`, and the next run that is due asks
-//! again. A run at the screen (`snapshot`, the portal's refresh button)
+//! again. An interactive run (`snapshot`, the portal's refresh button)
 //! accepts the binary it finds and lifts the hold once the platform answers.
 //!
 //! A scheduled run that stops reading a platform, or reads one again,
@@ -67,7 +67,7 @@ impl<S: Into<String>> From<S> for KeyFault {
 /// What each build's key check said, by build and profile.
 type KeyChecks = HashMap<String, Result<(), KeyFault>>;
 
-/// What a person allows by reading a platform at the screen: the binary,
+/// What a person allows by reading a platform interactively: the binary,
 /// and the profile it was given, since another may read another keychain
 /// item.
 fn approved_as(path: &str, p: &PlatformCfg) -> String {
@@ -285,7 +285,7 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
     // The Associates figures: a minimized Chrome window per call, so at
     // most once a day (`affiliate.rs`). After the backup: a read that
     // hangs holds the run for minutes.
-    // A snapshot at the screen or from the page's Refresh leaves it alone
+    // A snapshot interactively or from the page's Refresh leaves it alone
     // unless it is named: each call opens a Chrome window.
     let named = opts.only.iter().any(|p| p == "affiliate");
     let affiliate = (crate::affiliate::configured(cfg).is_some()
@@ -299,7 +299,7 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
             }
         })
     });
-    // Only unattended: a person at the screen sees the run's results.
+    // Only unattended: an interactive run shows its results to the person who ran it.
     let (alert, followers) = if opts.scheduled {
         let local = t.to_zoned(jiff::tz::TimeZone::system());
         // Beside the platforms, whether the reads beyond the posts were
@@ -520,8 +520,8 @@ fn one(
             }
             Err(KeyFault::Unsure(why)) => {
                 let reason = format!(
-                    "{}{with} is a build that has not run here at the screen yet, and {why}; its keychain may ask for permission. \
-                     Run `creator-portal snapshot` or press Refresh in the portal while at the screen",
+                    "{}{with} is a build that has not run here interactively yet, and {why}; its keychain may ask for permission. \
+                     Run `creator-portal snapshot` or press Refresh in the portal",
                     p.program
                 );
                 store.set_hold(&p.name, &reason)?;
@@ -596,7 +596,7 @@ fn one(
             if problem.state == "timeout" && opts.scheduled {
                 store.set_hold(
                     &p.name,
-                    &format!("{}; most likely a dialog waiting for a person. Run the snapshot at the screen", problem.detail),
+                    &format!("{}; most likely a Keychain dialog is waiting. Do not retry; run the snapshot interactively to answer it", problem.detail),
                 )?;
             }
             result(&p.name, problem.state, Some(problem.detail))
@@ -1175,7 +1175,7 @@ esac"#,
         assert!(!calls.exists(), "the platform's tool was not called");
 
         // Three hours old: the watcher has stopped, so the portal reads the
-        // platform itself (here held, since this binary never ran at the screen).
+        // platform itself (here held, since this binary never ran interactively).
         let old = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3);
         std::fs::write(&log, line(old)).unwrap();
         let r = run(
@@ -1280,7 +1280,7 @@ fi
             .all(|p| p.state == "ok" && p.detail.is_none()));
         assert_eq!(calls("auth key --no-dialog --json"), 2);
 
-        // A run at the screen accepts what it finds without asking.
+        // An interactive run accepts what it finds without asking.
         store
             .accept_binary("youtube", "/somewhere/else", None)
             .unwrap();
@@ -1364,7 +1364,7 @@ fi
         .unwrap();
         assert_eq!(
             first.platforms[0].state, "held",
-            "a binary never run at the screen is not run unattended"
+            "a binary never run interactively is not run unattended"
         );
         store.clear_hold("youtube").unwrap();
         store
@@ -1403,7 +1403,7 @@ fi
         );
         assert!(
             store.hold("youtube").unwrap().is_none(),
-            "a run at the screen lifts the hold"
+            "an interactive run lifts the hold"
         );
         assert_eq!(
             run(&cfg, &mut store, &scheduled).unwrap().platforms[0].state,
@@ -1570,7 +1570,7 @@ printf '%s' "$last" > "$0.text""#,
         };
 
         let r = run(&cfg, &mut store, &opts(false)).unwrap();
-        assert!(r.followers.is_none(), "a run at the screen sends nothing");
+        assert!(r.followers.is_none(), "an interactive run sends nothing");
         let r = run(&cfg, &mut store, &opts(true)).unwrap();
         let f = r.followers.unwrap();
         assert!(!f.sent);
@@ -1675,17 +1675,17 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         };
         let sched = |store: &mut Store| run(&cfg, store, &scheduled).unwrap();
 
-        // Never run at the screen: not called, and the run says why.
+        // Never run interactively: not called, and the run says why.
         down(true);
         let r = sched(&mut store);
         assert_eq!(r.platforms[0].state, "failed");
         let a = r.alert.unwrap();
         assert!(!a.sent);
-        assert!(a.error.unwrap().contains("has not run here at the screen"));
+        assert!(a.error.unwrap().contains("has not run here interactively"));
         assert!(sent().is_empty());
         assert_eq!(crate::alert::status(&cfg, &store).unwrap()["ready"], false);
 
-        // `creator-portal alert` at the screen sends and allows it. The stop
+        // `creator-portal alert` interactively sends and allows it. The stop
         // was never told, so the next scheduled run tells it.
         crate::alert::send_now(&cfg, &store, "a test").unwrap();
         assert_eq!(sent(), ["send alerts|a test\n"]);
@@ -1710,7 +1710,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         assert!(sched(&mut store).alert.is_none());
         assert_eq!(sent().len(), 3);
 
-        // A run at the screen sends nothing and tells nothing.
+        // An interactive run sends nothing and tells nothing.
         down(true);
         assert!(run(&cfg, &mut store, &at_screen).unwrap().alert.is_none());
         down(false);
@@ -1762,7 +1762,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         assert_eq!(crate::alert::status(&cfg, &store).unwrap()["ready"], false);
         flag("slow", false);
         let a = sched(&mut store).alert.unwrap();
-        assert!(a.error.unwrap().contains("has not run here at the screen"));
+        assert!(a.error.unwrap().contains("has not run here interactively"));
         assert_eq!(sent().len(), 7);
         crate::alert::send_now(&cfg, &store, "back").unwrap();
         assert!(sched(&mut store).alert.unwrap().sent);
@@ -1905,7 +1905,7 @@ printf '%s\n=====\n' "$last" >> "$0.sent""#,
         }
         assert_eq!(sent(), 2, "the test, then one alert for three runs");
 
-        // At the screen: the same words, and no read beyond the refusal.
+        // Run by hand: the same words, and no read beyond the refusal.
         let r = run(&cfg, &mut store, &opts(false)).unwrap();
         assert_eq!(r.platforms[0].state, "profile");
         assert_eq!(

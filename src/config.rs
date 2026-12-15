@@ -161,7 +161,7 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_tool: Vec<String>,
     /// The Pixoo tool, for the account's playlists (with its sign-in, only
-    /// when asked at the screen) and design tunes (offline). Default `pixoo`.
+    /// when asked interactively) and design tunes (offline). Default `pixoo`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixoo: Option<String>,
     /// The program, then its arguments, that a scheduled snapshot runs to
