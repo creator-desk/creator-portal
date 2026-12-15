@@ -190,7 +190,9 @@ enum Command {
     /// The hourly snapshot job (launchd).
     #[command(subcommand)]
     Schedule(ScheduleCmd),
-    /// Make the read-only copy a phone shows and upload it to your Drive.
+    /// Make the read-only copy a phone shows and upload it to your Drive;
+    /// with `backup_drive` set, the store's newest daily backup too (its
+    /// failure is a warning, and Health's to tell).
     Publish(PublishArgs),
     /// The Google sign-in and folder the phone copy is uploaded with.
     Drive(pk_cli_drive::google::DriveArgs),
@@ -1148,7 +1150,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Backup(BackupArgs { cmd: None }) => {
             let store = open_store()?;
             // Named by the second: an older one is never taken for it.
-            let p = store.copy_to(&format!("manual-{}", store::now().replace(':', "")))?;
+            let p = store.copy_to(&store::label("manual"))?;
+            store::prune(&store.dir, "manual");
             output::emit(
                 json_mode,
                 "creator-portal-backup",
@@ -1507,12 +1510,12 @@ fn schedule_cmd(cli: &Cli, job: &schedule::Job, cmd: &ScheduleCmd) -> Result<(),
 fn backup_cmd(cli: &Cli, cmd: &BackupCmd) -> Result<(), CliError> {
     let cfg = config::load(cli.config.as_deref())?;
     let data = paths::ensure_data_dir()?;
-    let said = |c: &offsite::Copied| {
+    let said = |schema: &str, c: &offsite::Copied| {
         let here = store::daily_backups(&data).pop();
         let mut doc = to_value(c);
         doc["backup_drive"] = json!(cfg.backup_drive);
         doc["newest_here"] = json!(here.as_ref().map(|p| p.display().to_string()));
-        output::emit(cli.common.json, "creator-portal-backup-status", doc, |_| {
+        output::emit(cli.common.json, schema, doc, |_| {
             match &here {
                 Some(p) => println!("newest daily backup here: {}", p.display()),
                 None => println!("no daily backup here yet"),
@@ -1532,13 +1535,14 @@ fn backup_cmd(cli: &Cli, cmd: &BackupCmd) -> Result<(), CliError> {
     };
     match cmd {
         BackupCmd::Status => {
-            said(&offsite::status(&data));
+            said("creator-portal-backup-status", &offsite::status(&data));
             Ok(())
         }
         BackupCmd::Upload { adopt } => {
             // Bringing the store up makes today's backup when there is none.
             Store::open(&data)?.daily_backup()?;
-            said(&offsite::upload(&cfg, &data, *adopt, publish::drive)?);
+            let done = offsite::upload(&cfg, &data, *adopt, publish::drive)?;
+            said("creator-portal-backup-upload", &done);
             Ok(())
         }
         BackupCmd::Restore {
@@ -1641,19 +1645,24 @@ fn publish_cmd(cli: &Cli, a: &PublishArgs) -> Result<(), CliError> {
         }
         (None, None) => {
             let store = Store::open(&data)?;
-            let published = publish::publish(&cfg, &store, &data, a.scheduled);
+            // With only `backup_drive` set, there is no phone copy to make.
+            let published = if cfg.phone_drive.is_none() && cfg.backup_drive.is_some() {
+                Ok(publish::status(&data))
+            } else {
+                publish::publish(&cfg, &store, &data, a.scheduled)
+            };
             // The store's backup goes by the same job, whatever became of
-            // the phone copy.
-            let backed = cfg.backup_drive.as_ref().map(|_| {
+            // the phone copy. Its failure is for the Health card, which
+            // gives it a day, not for this command's exit code.
+            if cfg.backup_drive.is_some() {
                 let connect = if a.scheduled {
                     publish::unwatched
                 } else {
                     publish::drive
                 };
-                offsite::upload(&cfg, &data, false, connect)
-            });
-            if let Some(Err(e)) = &backed {
-                eprintln!("warning: the store's backup was not uploaded: {e}");
+                if let Err(e) = offsite::upload(&cfg, &data, false, connect) {
+                    eprintln!("warning: the store's backup was not uploaded: {e}");
+                }
             }
             // The other hourly job checks the jobs too, so a stopped
             // snapshot is still told. Its words go to the job's log.
@@ -1668,7 +1677,7 @@ fn publish_cmd(cli: &Cli, a: &PublishArgs) -> Result<(), CliError> {
                 }
             }
             said(&published?);
-            backed.transpose().map(|_| ())
+            Ok(())
         }
     }
 }

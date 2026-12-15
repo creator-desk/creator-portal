@@ -447,6 +447,10 @@ the same.
   call. `creator-portal health --json` and `/api/health` list warnings
   in `warnings`, apart from `stops`, and `ok` does not count them; the
   pill does.
+- **The copy off this computer.** With `backup_drive` set, the card shows
+  the last good copy on your Drive, and `--json` has it in `backup`. It is a
+  warning until there is a first one, and an open stop once every upload has
+  failed for a day ([A copy off this computer](#a-copy-off-this-computer)).
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
   start times, two `sysctl` reads for the last wake and start, one
   `codesign -dvvv` for each of `alert_command` and `followers_command`
@@ -684,12 +688,14 @@ runs no script but its own.
 The platforms do not give the history back, and the phone copy cannot
 either: it holds a week of readings. So the store's newest daily backup can
 go to your own Google Drive as well, with the sign-in and the hourly job of
-[the phone copy](#on-your-phone):
+[the phone copy](#on-your-phone) (steps 1 to 4 there; the copy works with or
+without `phone_drive` set):
 
 ```sh
 creator-portal drive folder create "Creator portal backups"     # prints gdrive:portal/<id>
 creator-portal config set backup_drive gdrive:portal/<id>
 creator-portal backup upload                                    # the first copy
+creator-portal publish schedule install                         # hourly, if not yet installed
 ```
 
 - The hourly `publish` run uploads each new daily backup, gzipped, then
@@ -723,9 +729,12 @@ creator-portal backup upload                                    # the first copy
 
 `--dry-run` fetches and checks a backup, says what it holds and changes
 nothing. A restore checks it first too, keeps the store as it was in
-`backups/` (or sets a damaged one aside), and replaces it in one step, with
-the portal open or not. Which builds scheduled runs may call, and which
-platforms are held, stay as they were on this computer. After restoring from
+`backups/` (the newest 5 such copies stay; a damaged store is set aside in
+the data directory), and replaces it in one step, with the portal open or
+not. Which builds scheduled runs may call, which platforms are held, and
+every reply tried from this computer stay as they were here. The rest is as
+the backup has it: readings and links made after it are gone, and are in the
+copy kept first. After restoring from
 a downloaded file with `backup_drive` set on a new computer, run
 `creator-portal backup upload --adopt` once.
 
@@ -894,7 +903,7 @@ any later ledger or calendar entry for the post outranks it.
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
-| `health` | Whether the background jobs run, which stops are open and which warnings stand (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
+| `health` | Whether the background jobs run, which stops are open, which warnings stand, and the last good copy of the store on your Drive (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
@@ -909,12 +918,12 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
 | `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile`, `account` or `unverified`. `cleared` lists the platforms whose stop ended |
-| `backup` | Copy the store now, on this computer |
+| `backup` | Copy the store now, on this computer. The newest 5 made this way stay |
 | `backup status`, `backup upload [--adopt]` | The last good copy on your Drive; upload the newest daily backup now |
 | `backup restore <file>`, `backup restore --drive [--day YYYY-MM-DD]` | Put a backup in place of the store. `--dry-run` only checks it; `--force` does not ask |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
-| `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
+| `publish` | Make the phone copy and upload it to your Drive, and with `backup_drive` set the store's newest daily backup too. The exit code is the phone copy's; a backup that did not go is a warning here and shows in Health. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |
 | `alert [text]` | Let scheduled runs send their alerts through `alert_command`: this build of the program, with these arguments. The program reads its key, which may ask, and nothing is posted. With a text, that text is posted instead, which is also how a tool with no `auth key` is allowed. In `--json`, `allowed` says scheduled runs may use the command and `sent` whether a message was posted (false without a text). Run it again after changing any argument or updating the program |

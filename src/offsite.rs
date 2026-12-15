@@ -53,9 +53,19 @@ pub struct Copied {
     /// The md5 of the backup it was made of.
     source: Option<String>,
     pub last_try: Option<String>,
+    /// The folder the last failed try was for.
+    pub tried: Option<String>,
     /// Why the last try failed, and since when every try has.
     pub problem: Option<String>,
     pub failing_since: Option<String>,
+}
+
+impl Copied {
+    /// Whether it says what became of the copies in `folder`. A first try
+    /// that failed names it in `tried` alone, and has made no copy there.
+    fn is_of(&self, folder: &str) -> bool {
+        self.folder.as_deref().or(self.tried.as_deref()) == Some(folder)
+    }
 }
 
 fn record(data: &Path) -> PathBuf {
@@ -95,10 +105,7 @@ pub fn shown(cfg: &Config, data: &Path, now: Timestamp) -> Option<Shown> {
     let folder = cfg.backup_drive.as_ref()?;
     let last = status(data);
     // Copies in a folder no longer used are not this one's.
-    let last = match &last.folder {
-        Some(f) if f != folder => Copied::default(),
-        _ => last,
-    };
+    let last = Some(last).filter(|l| l.is_of(folder)).unwrap_or_default();
     let since = last.failing_since.as_deref().and_then(|t| t.parse().ok());
     Some(Shown {
         stopped: since.is_some_and(|t: Timestamp| now.duration_since(t) >= FAILING),
@@ -204,7 +211,10 @@ pub fn upload(
     let folder = cfg.backup_drive.clone().ok_or_else(not_set)?;
     let spec = DriveSpec::parse(&folder)?;
     let _one = lock(data)?;
-    let before = status(data);
+    // What became of another folder says nothing of this one.
+    let before = Some(status(data))
+        .filter(|b| b.is_of(&folder))
+        .unwrap_or_default();
     let now = store::now();
     let done = send(&spec, &folder, data, &before, adopt, connect);
     let last = match &done {
@@ -218,6 +228,7 @@ pub fn upload(
             last_try: Some(now.clone()),
             problem: Some(e.to_string()),
             failing_since: before.failing_since.clone().or(Some(now)),
+            tried: Some(folder),
             ..before
         },
     };
@@ -243,7 +254,7 @@ fn send(
     let newest = store::daily_backups(data)
         .pop()
         .ok_or_else(|| CliError::NotFound("no daily backup yet; a snapshot makes one".into()))?;
-    let name = remote_name(&newest).expect("a daily backup's name");
+    let name = remote_name(&newest).expect("daily_backups gives only names that are UTF-8");
     let oldest_fine = (Timestamp::now() - SignedDuration::from_hours(24 * i64::from(OLD_DAYS)))
         .strftime("portal-%Y-%m-%d.db.gz")
         .to_string();
@@ -447,15 +458,26 @@ pub fn restore(data: &Path, ready: &Ready) -> Result<Restored, CliError> {
     // Opened as a store of its own, the copy is brought to this schema
     // there. Which builds may run unattended and which platforms wait for a
     // person are this computer's, never the copy's: on another one, the
-    // Keychain would ask.
+    // Keychain would ask. Every reply tried here stays on record too, or
+    // one sent since the copy was made could be sent again.
     let copy = Store::open(ready.dir.path())?;
     copy.conn
         .execute("ATTACH ?1 AS here", [live.to_string_lossy()])
         .and_then(|_| {
             copy.conn.execute_batch(
                 "BEGIN;
-                 DELETE FROM main.binaries; INSERT INTO main.binaries SELECT * FROM here.binaries;
-                 DELETE FROM main.holds; INSERT INTO main.holds SELECT * FROM here.holds;
+                 DELETE FROM main.binaries;
+                 INSERT INTO main.binaries (platform, path, cdhash, accepted_at, file)
+                   SELECT platform, path, cdhash, accepted_at, file FROM here.binaries;
+                 DELETE FROM main.holds;
+                 INSERT INTO main.holds (platform, reason, since)
+                   SELECT platform, reason, since FROM here.holds;
+                 DELETE FROM main.replies WHERE EXISTS
+                   (SELECT 1 FROM here.replies h WHERE h.at = main.replies.at
+                    AND h.platform = main.replies.platform AND h.comment_id = main.replies.comment_id);
+                 INSERT INTO main.replies (at, platform, post_id, comment_id, text, like_it, outcome, reply_id, detail, finished_at)
+                   SELECT at, platform, post_id, comment_id, text, like_it, outcome, reply_id, detail, finished_at
+                   FROM here.replies ORDER BY id;
                  COMMIT; DETACH here;",
             )
         })
@@ -468,6 +490,9 @@ pub fn restore(data: &Path, ready: &Ready) -> Result<Restored, CliError> {
     if today.exists() {
         let aside = today.with_file_name(format!("portal-replaced-{at}.db"));
         std::fs::rename(&today, aside).map_err(|e| other(&today, e))?;
+    }
+    for kind in ["before-restore", "replaced"] {
+        store::prune(data, kind);
     }
     store.daily_backup()?;
     // The folder's copies are this store's now.
@@ -683,22 +708,128 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_drive_does_not_hold_whole_is_no_copy() {
+    fn a_copy_drive_does_not_hold_whole_removes_none_and_is_not_restored() {
         let f = Fake::signed_in();
         let m = mac();
         m.store().daily_backup().unwrap();
+        for d in 1..=9 {
+            f.drive
+                .add_file(ROOT_ID, &format!("portal-2001-01-0{d}.db.gz"), b"old");
+        }
         f.drive.corrupt_md5_next(50);
-        assert!(m.upload(&f).is_err());
-        assert!(status(m.data()).last_ok.is_none());
+        let e = upload(&m.cfg, m.data(), true, || Ok(f.cli())).unwrap_err();
+        // The library's own check, before this module's.
+        assert!(e.to_string().contains("after the upload"), "{e}");
+        let s = status(m.data());
+        assert!(s.last_ok.is_none() && s.problem.is_some() && s.failing_since.is_some());
+        assert_eq!(f.drive.count("", "portal-2001-01-01.db.gz"), 1);
 
         let f = Fake::signed_in();
         m.upload(&f).unwrap();
+        m.count("2001-01-01T00:00:00Z", 10);
         f.drive
             .damage_next_download(&f.drive.find(&today()).unwrap());
-        let before = m.views();
-        let r = m.restore(&f, None);
-        // Read again by the library, or refused: never put in place.
-        assert!(r.is_err() || m.views() == before);
+        let e = m.restore(&f, None).unwrap_err();
+        assert!(e.to_string().contains("md5"), "{e}");
+        assert_eq!(m.views(), [10], "nothing was put in place");
+    }
+
+    #[test]
+    fn a_day_can_be_named_and_an_old_copy_that_will_not_go_fails_nothing() {
+        let f = Fake::signed_in();
+        let m = mac();
+        m.count("2001-01-01T00:00:00Z", 10);
+        let file = m.store().daily_backup().unwrap().unwrap();
+        let packed = m.data().join("x.gz");
+        pack(&file, &packed).unwrap();
+        let packed = std::fs::read(packed).unwrap();
+        for d in 1..=7 {
+            f.drive
+                .add_file(ROOT_ID, &format!("portal-2001-01-0{d}.db.gz"), &packed);
+        }
+        let oldest = f.drive.find("portal-2001-01-01.db.gz").unwrap();
+        f.drive
+            .fail_next(&oldest, 403, "insufficientFilePermissions", 9, When::Before);
+        let sent = upload(&m.cfg, m.data(), true, || Ok(f.cli())).unwrap();
+        assert!(sent.problem.is_none());
+        assert_eq!(f.drive.count("", "portal-2001-01-01.db.gz"), 1);
+
+        m.count("2001-01-01T01:00:00Z", 20);
+        let r = m.restore(&f, Some("2001-01-03")).unwrap();
+        assert_eq!(r.from, "portal-2001-01-03.db.gz");
+        assert_eq!(m.views(), [10]);
+        let e = m.restore(&f, Some("2001-03-01")).unwrap_err();
+        assert!(e.to_string().contains("no copy of 2001-03-01"), "{e}");
+    }
+
+    #[test]
+    fn a_new_folder_s_failures_are_its_own() {
+        let f = Fake::signed_in();
+        let mut m = mac();
+        m.store().daily_backup().unwrap();
+        m.upload(&f).unwrap();
+        m.cfg
+            .set("backup_drive", "gdrive:portal/0AnotherFolderId0000")
+            .unwrap();
+        assert!(m.upload(&f).is_err());
+        let s = shown(
+            &m.cfg,
+            m.data(),
+            Timestamp::now() + SignedDuration::from_hours(25),
+        )
+        .unwrap();
+        assert!(s.stopped && s.problem.is_some());
+        assert!(s.last_ok.is_none() && s.file.is_none());
+    }
+
+    #[test]
+    fn an_older_schema_comes_up_to_date_and_replies_tried_since_stay_known() {
+        let m = mac();
+        let reply = |at: &str, outcome: &str| {
+            m.store()
+                .conn
+                .execute(
+                    "INSERT INTO replies (at, platform, post_id, comment_id, text, like_it, outcome)
+                     VALUES (?1, 'youtube', 'v', 'c', 'thanks', 0, ?2)",
+                    [at, outcome],
+                )
+                .unwrap();
+        };
+        m.count("2001-01-01T00:00:00Z", 10);
+        reply("2001-01-01T00:00:00Z", "unknown");
+        let old = m.store().copy_to("manual-1").unwrap();
+        let c = Connection::open(&old).unwrap();
+        // As schema 6 had it.
+        c.execute_batch("ALTER TABLE binaries DROP COLUMN file; PRAGMA user_version = 6;")
+            .unwrap();
+        drop(c);
+        m.store()
+            .conn
+            .execute("UPDATE replies SET outcome = 'sent'", [])
+            .unwrap();
+        reply("2001-01-02T00:00:00Z", "unknown");
+        m.store().set_hold("youtube", "a dialog").unwrap();
+
+        let ready = fetch(&m.cfg, &From::File(&old), || panic!("asked Drive")).unwrap();
+        assert_eq!(ready.holds.schema, 6);
+        restore(m.data(), &ready).unwrap();
+        assert_eq!(
+            inspect(&paths::database(m.data())).unwrap().schema,
+            SCHEMA_VERSION
+        );
+        assert_eq!(m.views(), [10]);
+        let s = m.store();
+        assert!(s.hold("youtube").unwrap().is_some());
+        let mut q = s
+            .conn
+            .prepare("SELECT outcome FROM replies ORDER BY id")
+            .unwrap();
+        let told: Vec<String> = q
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(told, ["sent", "unknown"]);
     }
 
     #[test]

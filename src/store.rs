@@ -251,6 +251,32 @@ pub fn daily_backups(data: &Path) -> Vec<PathBuf> {
     daily
 }
 
+/// How many of each other kind of copy stay: those made by hand, and those
+/// a restore makes of what it replaces.
+const KEEP_OTHERS: usize = 5;
+
+/// The name a copy of `kind` made now gets; it sorts by time.
+pub fn label(kind: &str) -> String {
+    format!("{kind}-{}", now().replace(':', ""))
+}
+
+/// Remove all but the newest [`KEEP_OTHERS`] of `portal-<kind>-<time>.db`.
+pub fn prune(data: &Path, kind: &str) {
+    let start = format!("portal-{kind}-");
+    let mut all: Vec<PathBuf> = std::fs::read_dir(paths::backups(data))
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    all.retain(|p| {
+        let name = p.file_name().and_then(|n| n.to_str());
+        name.is_some_and(|n| n.starts_with(&start) && n.ends_with(".db"))
+    });
+    all.sort();
+    let extra = all.len().saturating_sub(KEEP_OTHERS);
+    for p in all.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 impl Store {
     /// Open (and create or migrate) the store in `dir`.
     pub fn open(dir: &Path) -> Result<Self, CliError> {
@@ -1080,6 +1106,22 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(ids, ["42"]);
+    }
+
+    #[test]
+    fn the_newest_few_copies_of_a_kind_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        for n in 1..=7 {
+            s.copy_to(&format!("manual-{n}")).unwrap();
+        }
+        s.copy_to("before-restore-1").unwrap();
+        s.daily_backup().unwrap();
+        prune(d.path(), "manual");
+        let there = |n: &str| paths::backups(d.path()).join(n).exists();
+        assert!(!there("portal-manual-2.db") && there("portal-manual-3.db"));
+        assert!(there("portal-before-restore-1.db"));
+        assert_eq!(daily_backups(d.path()).len(), 1);
     }
 
     #[test]
