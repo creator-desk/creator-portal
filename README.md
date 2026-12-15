@@ -394,6 +394,19 @@ the same.
   of it has not had an interactive run yet (after an upgrade, say), which
   an interactive `creator-portal alert` or `creator-portal followers --send`
   clears, or because its program is not installed.
+- **Clearing a platform's stop.** Each names `creator-portal recheck
+  <platform>`, for once what stopped it is put right. It makes one
+  `accounts list` call instead of waiting for the next snapshot (up to
+  six hours for Meta's platforms). If the answer names the platform's
+  account, the stop is cleared, any hold is lifted, and so are the stops
+  of platforms the snapshot left unasked because this one's app was
+  blocked. If not, the stop stays, with what the tool said now. It stores
+  no counts and does not move the platform's next read; a platform whose
+  numbers are old shows as stale until then, and the alert that it reads
+  again goes with that read. A platform that is not stopped is not asked,
+  and one program (`meta` reads three platforms) is rechecked at most
+  once in five minutes. It is an interactive command: the tool's keychain
+  may ask.
 - **Warnings.** A platform whose last good read gave nine tenths of
   `post_limit` posts or more: past the limit its oldest posts are no
   longer read and their counts stop. At the limit it is an open stop.
@@ -811,6 +824,7 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists` | The playlists view's document |
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
+| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). Exit 0 once it answers or when it was not stopped, 3 for a sign-in to renew, 5 otherwise |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |

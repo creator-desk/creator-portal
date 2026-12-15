@@ -34,7 +34,7 @@ use crate::store::{hour_of, now, RunRecord, Store};
 /// How long a snapshot waits for another of the portal's calls on the same
 /// platform (a reply, say) before it calls the platform busy.
 const LOCK_WAIT_SCHEDULED: Duration = Duration::from_secs(120);
-const LOCK_WAIT_AT_SCREEN: Duration = Duration::from_secs(20);
+pub(crate) const LOCK_WAIT_AT_SCREEN: Duration = Duration::from_secs(20);
 
 /// How long a changed build's `auth key --no-dialog` may take. It reads one
 /// keychain item with dialogs off, which macOS answers in milliseconds.
@@ -70,7 +70,7 @@ type KeyChecks = HashMap<String, Result<(), KeyFault>>;
 /// What a person allows by reading a platform interactively: the binary,
 /// and the profile it was given, since another may read another keychain
 /// item.
-fn approved_as(path: &str, p: &PlatformCfg) -> String {
+pub(crate) fn approved_as(path: &str, p: &PlatformCfg) -> String {
     match &p.profile {
         Some(name) => format!("{path} --profile {name}"),
         None => path.to_string(),
@@ -359,6 +359,12 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
     })
 }
 
+/// Why a platform was left unasked when `first`, read through the same
+/// program, answered that the app is blocked.
+pub(crate) fn not_asked(first: &str) -> String {
+    format!("not asked: in this run {first} answered that the app is blocked")
+}
+
 /// The hour `n` hours after `hour`.
 pub(crate) fn later(hour: &str, n: u32) -> Option<String> {
     let t: jiff::Timestamp = hour.parse().ok()?;
@@ -533,8 +539,7 @@ fn one(
     }
 
     if let Some(first) = blocked {
-        let detail = format!("not asked: in this run {first} answered that the app is blocked");
-        let r = result(&p.name, "blocked", Some(detail));
+        let r = result(&p.name, "blocked", Some(not_asked(first)));
         record(store, &r)?;
         return Ok(r);
     }

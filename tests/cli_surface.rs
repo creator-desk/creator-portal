@@ -93,6 +93,7 @@ const COMMANDS: &[&[&str]] = &[
     &["reply"],
     &["link"],
     &["release"],
+    &["recheck"],
     &["backup"],
     &["schedule"],
     &["schedule", "install"],
@@ -419,6 +420,9 @@ fn a_snapshot_through_a_platform_cli_feeds_every_view() {
     assert_eq!(v["designs"][0]["slug"], "snowy-harbour");
     assert_eq!(v["designs"][0]["posts"][0]["joined_by"], "link");
     assert_eq!(e.json(&["release", "youtube"]).1["was_held"], false);
+    let (code, v) = e.json(&["recheck", "youtube"]);
+    assert_eq!((code, v["state"].as_str()), (0, Some("not_stopped")));
+    assert_eq!(v["asked"], false);
     assert!(e.json(&["backup"]).1["path"]
         .as_str()
         .unwrap()

@@ -499,7 +499,15 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
     let mut out = Vec::new();
     match crate::views::status(cfg, store) {
         Ok(list) => {
+            let names: Vec<String> = list.iter().map(|p| p.platform.clone()).collect();
             for p in list.into_iter().filter(|p| crate::alert::stopped(&p.state)) {
+                // One left unasked because another's app was blocked is
+                // cleared by rechecking that other.
+                let ask = names
+                    .iter()
+                    .find(|n| p.detail.as_deref() == Some(&crate::snapshot::not_asked(n)))
+                    .unwrap_or(&p.platform);
+                let remedy = Some(crate::recheck::command(ask));
                 out.push(Stop {
                     key: format!("portal:{}:{}", p.platform, p.state),
                     source: "portal".into(),
@@ -509,7 +517,7 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
                         crate::alert::label(&p.state),
                         p.detail.map(|d| format!(": {d}")).unwrap_or_default()
                     )),
-                    remedy: None,
+                    remedy,
                     told_by: Some("the snapshot's own alert".into()),
                     untold: false,
                     warning: false,

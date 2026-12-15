@@ -173,6 +173,20 @@ const MIGRATIONS: &[&str] = &[
         read_at TEXT NOT NULL
     );
     "#,
+    // 5 -> 6: each platform's last recheck (`recheck.rs`). `tried_at` is
+    // when its tool was last called for one; `state` what stands in place
+    // of the runs up to id `run`, none until a recheck has ended.
+    r#"
+    CREATE TABLE rechecks (
+        platform TEXT PRIMARY KEY,
+        program TEXT NOT NULL,
+        tried_at TEXT,
+        at TEXT,
+        state TEXT,
+        detail TEXT,
+        run INTEGER
+    );
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -478,6 +492,62 @@ impl Store {
             .execute("DELETE FROM holds WHERE platform = ?1", params![platform])
             .map_err(sql)?
             > 0)
+    }
+
+    /// Claim a recheck of `platform` through `program` at `t`. When one
+    /// through that program began less than `apart` ago, its time, and
+    /// nothing is claimed. A time still to come (the clock was set back)
+    /// does not count.
+    pub fn begin_recheck(
+        &self,
+        platform: &str,
+        program: &str,
+        t: jiff::Timestamp,
+        apart: jiff::SignedDuration,
+    ) -> Result<Option<jiff::Timestamp>, CliError> {
+        // One statement, so two rechecks at once cannot both claim it.
+        let claimed = self
+            .conn
+            .execute(
+                "INSERT INTO rechecks (platform, program, tried_at)
+                 SELECT ?1, ?2, ?3 WHERE NOT EXISTS
+                   (SELECT 1 FROM rechecks WHERE program = ?2 AND tried_at > ?4 AND tried_at <= ?3)
+                 ON CONFLICT (platform) DO UPDATE SET program = excluded.program, tried_at = excluded.tried_at",
+                params![platform, program, stamp(t), stamp(t - apart)],
+            )
+            .map_err(sql)?;
+        if claimed > 0 {
+            return Ok(None);
+        }
+        let last: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT MAX(tried_at) FROM rechecks WHERE program = ?1 AND tried_at <= ?2",
+                params![program, stamp(t)],
+                |r| r.get(0),
+            )
+            .map_err(sql)?;
+        Ok(Some(last.and_then(|l| l.parse().ok()).unwrap_or(t)))
+    }
+
+    /// Keep what a recheck found for `platform`, in place of its runs so far.
+    pub fn finish_recheck(
+        &self,
+        platform: &str,
+        program: &str,
+        state: &str,
+        detail: Option<&str>,
+    ) -> Result<(), CliError> {
+        self.conn
+            .execute(
+                "INSERT INTO rechecks (platform, program, at, state, detail, run)
+                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(id), 0) FROM runs WHERE platform = ?1))
+                 ON CONFLICT (platform) DO UPDATE SET program = excluded.program, at = excluded.at,
+                   state = excluded.state, detail = excluded.detail, run = excluded.run",
+                params![platform, program, now(), state, detail],
+            )
+            .map_err(sql)?;
+        Ok(())
     }
 
     /// The hour of the first scheduled run in `platform`'s latest unbroken

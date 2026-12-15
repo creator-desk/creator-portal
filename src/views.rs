@@ -64,11 +64,17 @@ pub fn status(cfg: &Config, store: &Store) -> Result<Vec<PlatformStatus>, CliErr
     let mut out = Vec::new();
     let now = Timestamp::now();
     for p in cfg.platforms() {
+        // The last run, or a recheck made since (`recheck.rs`).
         let last: Option<LastRun> = store
             .conn
             .query_row(
-                "SELECT finished_at, state, detail FROM runs
-                 WHERE platform = ?1 AND state != 'skipped' ORDER BY id DESC LIMIT 1",
+                "SELECT at, state, detail FROM (
+                   SELECT finished_at AS at, state, detail, id, 0 AS recheck FROM runs
+                   WHERE platform = ?1 AND state != 'skipped'
+                   UNION ALL
+                   SELECT at, state, detail, run, 1 FROM rechecks
+                   WHERE platform = ?1 AND state IS NOT NULL)
+                 ORDER BY id DESC, recheck DESC LIMIT 1",
                 params![p.name],
                 |r| {
                     Ok(LastRun {
