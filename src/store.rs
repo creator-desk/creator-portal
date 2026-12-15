@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::paths;
+use crate::runner::Build;
 
 /// Each entry takes the schema from its index to the next. Never edit one
 /// that has shipped; add the next.
@@ -187,12 +188,27 @@ const MIGRATIONS: &[&str] = &[
         run INTEGER
     );
     "#,
+    // 6 -> 7: the accepted binary's file (`runner::Build`), to know it by
+    // when its signature cannot be read.
+    r#"
+    ALTER TABLE binaries ADD COLUMN file TEXT;
+    "#,
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// How many daily backups are kept.
 const KEEP_BACKUPS: usize = 14;
+
+/// Whether a program is the build accepted for a platform.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Known {
+    Same,
+    /// Another build, another way of calling it, or none accepted yet.
+    Changed,
+    /// Its signature could not be read, and its file is not the one kept.
+    Unread(String),
+}
 
 pub struct Store {
     pub conn: Connection,
@@ -314,12 +330,12 @@ impl Store {
 
     /// The latest hour at which a run called `platform`'s tool, whatever it
     /// answered. A run that was held, skipped, busy or found no tool did not
-    /// reach the platform, nor did one whose tool refused its profile, nor one that imported a watcher's counts.
+    /// reach the platform, nor did one that could not tell which build its tool is, or whose tool refused its profile, nor one that imported a watcher's counts.
     pub fn last_call_hour(&self, platform: &str) -> Result<Option<String>, CliError> {
         self.conn
             .query_row(
                 "SELECT hour FROM runs WHERE platform = ?1
-                 AND state NOT IN ('skipped', 'held', 'busy', 'missing', 'profile')
+                 AND state NOT IN ('skipped', 'held', 'busy', 'missing', 'profile', 'unchecked', 'unverified')
                  AND (mode IS NULL OR mode != 'watcher')
                  ORDER BY hour DESC LIMIT 1",
                 params![platform],
@@ -589,7 +605,7 @@ impl Store {
             .query_row(
                 "SELECT MIN(hour) FROM runs WHERE platform = ?1 AND scheduled = 1 AND state = ?2
                  AND id > COALESCE((SELECT MAX(id) FROM runs WHERE platform = ?1 AND scheduled = 1
-                                    AND state NOT IN (?2, 'busy')), 0)",
+                                    AND state NOT IN (?2, 'busy', 'unchecked')), 0)",
                 params![platform, state],
                 |r| r.get(0),
             )
@@ -608,36 +624,68 @@ impl Store {
         Ok(())
     }
 
-    /// The binary a person last allowed for this platform: its path and hash.
-    pub fn accepted_binary(
-        &self,
-        platform: &str,
-    ) -> Result<Option<(String, Option<String>)>, CliError> {
-        self.conn
+    /// Whether `build`, called as `path`, is the one accepted for this
+    /// platform. Its hash decides; only when that could not be read does
+    /// the file itself, unchanged since its hash was last read.
+    pub fn known(&self, platform: &str, path: &str, build: &Build) -> Result<Known, CliError> {
+        let row: Option<(String, Option<String>, Option<String>)> = self
+            .conn
             .query_row(
-                "SELECT path, cdhash FROM binaries WHERE platform = ?1",
+                "SELECT path, cdhash, file FROM binaries WHERE platform = ?1",
                 params![platform],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
-            .map_err(sql)
+            .map_err(sql)?;
+        let row = row.filter(|(p, ..)| p == path);
+        Ok(match (&build.hash, row) {
+            (Ok(hash), Some((_, kept, file))) if *hash == kept => {
+                if file != build.file {
+                    self.conn
+                        .execute(
+                            "UPDATE binaries SET file = ?2 WHERE platform = ?1",
+                            params![platform, build.file],
+                        )
+                        .map_err(sql)?;
+                }
+                Known::Same
+            }
+            (Ok(_), _) => Known::Changed,
+            (Err(_), Some((.., file))) if file.is_some() && file == build.file => Known::Same,
+            (Err(why), _) => Known::Unread(why.clone()),
+        })
     }
 
-    pub fn accept_binary(
-        &self,
-        platform: &str,
-        path: &str,
-        cdhash: Option<&str>,
-    ) -> Result<(), CliError> {
+    /// Accept `build`, called as `path`, for this platform. One whose hash
+    /// could not be read is not taken, and what was accepted stays.
+    pub fn accept_build(&self, platform: &str, path: &str, build: &Build) -> Result<(), CliError> {
+        let Ok(hash) = &build.hash else {
+            return Ok(());
+        };
         self.conn
             .execute(
-                "INSERT INTO binaries (platform, path, cdhash, accepted_at) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO binaries (platform, path, cdhash, file, accepted_at) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (platform) DO UPDATE SET path = excluded.path, cdhash = excluded.cdhash,
-                   accepted_at = excluded.accepted_at",
-                params![platform, path, cdhash, now()],
+                   file = excluded.file, accepted_at = excluded.accepted_at",
+                params![platform, path, hash, build.file, now()],
             )
             .map_err(sql)?;
         Ok(())
+    }
+
+    /// How many scheduled runs in a row, the latest first, could not tell
+    /// which build `platform`'s tool is. Busy runs and skips do not count.
+    pub fn unchecked_runs(&self, platform: &str) -> Result<u32, CliError> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM runs WHERE platform = ?1 AND scheduled = 1
+                 AND state IN ('unchecked', 'unverified')
+                 AND id > COALESCE((SELECT MAX(id) FROM runs WHERE platform = ?1
+                   AND state NOT IN ('unchecked', 'unverified', 'busy', 'skipped')), 0)",
+                params![platform],
+                |r| r.get(0),
+            )
+            .map_err(sql)
     }
 
     // Links: a post joined to a design by hand.
@@ -796,7 +844,8 @@ pub struct RunRecord {
     pub finished_at: String,
     /// `ok`, `signin` (the sign-in needs renewing), `blocked` (the platform
     /// has blocked the app), `held` (waits for a person), `unavailable` (no `social/v1`, or output that does not
-    /// match), `missing` (not installed), `busy`, `failed`.
+    /// match), `missing` (not installed), `busy`, `failed`, `unchecked` or
+    /// `unverified` (`snapshot.rs`).
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -899,6 +948,49 @@ mod tests {
         assert_eq!((run, s.last_run("facebook").unwrap()), (1, 0));
         s.finish_recheck("threads", "meta", run, "ok", None)
             .unwrap();
+    }
+
+    #[test]
+    fn a_build_is_known_by_its_hash_and_by_its_file_only_when_that_cannot_be_read() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        let build = |hash: Result<Option<&str>, &str>, file: Option<&str>| Build {
+            hash: hash.map(|h| h.map(String::from)).map_err(String::from),
+            file: file.map(String::from),
+        };
+        let known = |b: &Build| s.known("threads", "/bin/meta", b).unwrap();
+        let unread = Known::Unread("slow".into());
+        let a = build(Ok(Some("aaa")), Some("1"));
+        let slow = build(Err("slow"), Some("1"));
+        assert_eq!(known(&a), Known::Changed, "none accepted yet");
+        assert_eq!(known(&slow), unread);
+
+        // One whose hash was not read is never accepted.
+        s.accept_build("threads", "/bin/meta", &slow).unwrap();
+        assert_eq!(known(&slow), unread);
+
+        s.accept_build("threads", "/bin/meta", &a).unwrap();
+        assert_eq!(known(&a), Known::Same);
+        assert_eq!(known(&slow), Known::Same, "the same file");
+        assert_eq!(known(&build(Err("slow"), Some("2"))), unread);
+        assert_eq!(known(&build(Err("slow"), None)), unread);
+        // A hash that was read decides, whatever the file says.
+        assert_eq!(known(&build(Ok(Some("bbb")), Some("1"))), Known::Changed);
+        assert_eq!(known(&build(Ok(None), Some("1"))), Known::Changed);
+        assert_eq!(
+            s.known("threads", "/bin/meta --profile x", &slow).unwrap(),
+            unread,
+            "called another way"
+        );
+
+        // The same build in a new file (or a row from before files were
+        // kept): its hash says so once, and the file is known from then on.
+        assert_eq!(known(&build(Ok(Some("aaa")), Some("3"))), Known::Same);
+        assert_eq!(known(&build(Err("slow"), Some("3"))), Known::Same);
+        assert_eq!(known(&slow), unread);
+        s.accept_build("threads", "/bin/meta", &build(Err("slow"), Some("9")))
+            .unwrap();
+        assert_eq!(known(&a), Known::Same, "what was accepted stays");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 | What | Where |
 |---|---|
 | Settings: paths to the plan, ledgers, watcher files and design art, the port, the platform list, the profile name each platform's tool is given, the alert and followers commands | `~/.config/creator-portal/config.json` |
-| The snapshot store: posts, hourly counts, follower counts, each run's outcome, links (made by hand, or by confirming a suggestion), holds, each platform's last recheck, accepted tool binaries, and every reply attempt with its text | `portal.db` in the data directory (owner-only) |
+| The snapshot store: posts, hourly counts, follower counts, each run's outcome, links (made by hand, or by confirming a suggestion), holds, each platform's last recheck, accepted tool binaries (path, code signature, and the file's inode, size and times), and every reply attempt with its text | `portal.db` in the data directory (owner-only) |
 | The account's playlists as last read (names, items, other authors' post titles and names), the cut sizes, the posts handed to the plan tool, and rendered tunes | `playlists-live.json`, `playlists-flow.json`, `playlists-posts.json` and `tunes/` in the data directory |
 | How many Divoom calls each of the last two weeks' hours made beyond the posts, and the tool's message when one was refused | `extra/<platform>.json` in the data directory |
 | Comments on your posts (names, account ids and words of the people who wrote them) and your follower lists (names and account ids), as last read, by you or, with `phone_people`, by the hourly snapshot. `people forget <platform>` deletes them | `people/<platform>.json` (and `people/<platform>.set-aside-*.json`) in the data directory |
@@ -124,11 +124,19 @@ way that could raise a Keychain dialog.
   asks. Only when that build read its key with grant `always`, and named
   itself by the same code signature as the binary found, does the job
   accept it and read the platform. An answer that names no build, or a
-  binary whose signature cannot be read, is not taken. Any other answer, or
-  none in 30 seconds, holds the platform until an interactive run. A tool
+  binary with no signature, is not taken. Any other answer holds the
+  platform until an interactive run. No answer in 30 seconds leaves it alone
+  for that run. A tool
   that refuses the profile (missing, unknown, or too old for `--profile`) has
   read no key and is not held: the platform shows as "Profile to set", and
   the next run that is due asks again the same way.
+- **A signature that could not be read** (`codesign` gave no answer in 5
+  seconds) is not taken for a new build, nor accepted. Only then is the tool
+  known by its file instead: device, inode, size, and modification and
+  change times, all as when its signature was last read. The system sets the
+  change time on every write, so a replaced or re-signed program does not
+  pass. A signature that was read always decides. With neither, the tool is
+  not called in that run.
 - **A call that runs out of time** holds its platform the same way.
 - **The alert and followers commands** are called only as they last ran
   interactively (below).

@@ -130,7 +130,7 @@ pub fn run(cfg: &Config, store: &Store, platform: &str) -> Result<Recheck, CliEr
     // Read before the call: the build that answers is the one accepted.
     let build = runner::resolve(&p.program).map(|path| {
         let allowed = snapshot::approved_as(&path.display().to_string(), &p);
-        (allowed, runner::cdhash(&path))
+        (allowed, runner::build(&path))
     });
     if let Err(problem) = ask(&p, store) {
         store.finish_recheck(
@@ -150,8 +150,8 @@ pub fn run(cfg: &Config, store: &Store, platform: &str) -> Result<Recheck, CliEr
         });
     }
     // As an interactive snapshot that read the platform does.
-    if let Some((allowed, hash)) = build {
-        store.accept_binary(&p.name, &allowed, hash.as_deref())?;
+    if let Some((allowed, build)) = build {
+        store.accept_build(&p.name, &allowed, &build)?;
     }
     store.clear_hold(&p.name)?;
     let at = now();
@@ -420,6 +420,7 @@ exit $(cat "$d/code")
             ("blocked", 5),
             ("missing", 5),
             ("unavailable", 5),
+            ("unverified", 5),
             ("timeout", 5),
             ("failed", 5),
         ] {
@@ -472,7 +473,13 @@ exit $(cat "$d/code")
         works(d.path(), "threads");
         assert_eq!(run(&cfg, &store, "threads").unwrap().state, "ok");
         assert!(store.hold("threads").unwrap().is_none());
-        assert!(store.accepted_binary("threads").unwrap().is_some());
+        let tool = d.path().join("meta");
+        let known = store.known(
+            "threads",
+            &tool.display().to_string(),
+            &runner::build(&tool),
+        );
+        assert_eq!(known.unwrap(), crate::store::Known::Same);
     }
 
     #[test]
