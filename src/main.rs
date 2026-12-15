@@ -159,8 +159,9 @@ enum Command {
     Release { platform: String },
     /// Ask a stopped platform whether it answers again, with one accounts
     /// list, and clear its stop if it does. Leaves the snapshot's pace as it
-    /// is. Not again within 5 minutes; exits 5 (3 for a sign-in) while it
-    /// is still stopped. Its tool's first keychain read may ask.
+    /// is. Not again within 5 minutes (exit 1, not asked). While it is still
+    /// stopped, exits 5, 3 for a sign-in or 2 for a profile to put right.
+    /// Its tool's first keychain read may ask.
     Recheck { platform: String },
     /// Send a message through `alert_command` now, interactively, to see it
     /// arrive, and allow scheduled snapshots to run that exact command

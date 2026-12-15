@@ -527,24 +527,43 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(sql)?;
-        Ok(Some(last.and_then(|l| l.parse().ok()).unwrap_or(t)))
+        let last = last.unwrap_or_default();
+        last.parse().map(Some).map_err(|e| {
+            CliError::Other(format!(
+                "the last recheck's time `{last}` cannot be read: {e}"
+            ))
+        })
     }
 
-    /// Keep what a recheck found for `platform`, in place of its runs so far.
+    /// The id of `platform`'s latest run, 0 with none.
+    pub fn last_run(&self, platform: &str) -> Result<i64, CliError> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM runs WHERE platform = ?1",
+                params![platform],
+                |r| r.get(0),
+            )
+            .map_err(sql)
+    }
+
+    /// Keep what a recheck found for `platform`, in place of its runs up to
+    /// the id `run`: the latest when the recheck looked, so one recorded
+    /// since outranks it.
     pub fn finish_recheck(
         &self,
         platform: &str,
         program: &str,
+        run: i64,
         state: &str,
         detail: Option<&str>,
     ) -> Result<(), CliError> {
         self.conn
             .execute(
                 "INSERT INTO rechecks (platform, program, at, state, detail, run)
-                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(id), 0) FROM runs WHERE platform = ?1))
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (platform) DO UPDATE SET program = excluded.program, at = excluded.at,
                    state = excluded.state, detail = excluded.detail, run = excluded.run",
-                params![platform, program, now(), state, detail],
+                params![platform, program, now(), state, detail, run],
             )
             .map_err(sql)?;
         Ok(())
@@ -845,6 +864,45 @@ mod tests {
             .unwrap();
         drop(s);
         assert!(Store::open(d.path()).is_err());
+    }
+
+    #[test]
+    fn a_schema_5_store_gains_the_rechecks_and_keeps_its_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let conn = Connection::open(paths::database(d.path())).unwrap();
+        for m in &MIGRATIONS[..5] {
+            conn.execute_batch(m).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        conn.execute(
+            "INSERT INTO runs (platform, hour, started_at, finished_at, state)
+             VALUES ('threads', 'h', 'a', 'b', 'blocked')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        let s = Store::open(d.path()).unwrap();
+        assert_eq!(s.version().unwrap(), SCHEMA_VERSION);
+        let run = s.last_run("threads").unwrap();
+        assert_eq!((run, s.last_run("facebook").unwrap()), (1, 0));
+        s.finish_recheck("threads", "meta", run, "ok", None)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_recheck_is_claimed_once_in_a_while_per_program() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        let t: jiff::Timestamp = "2001-01-01T12:00:00Z".parse().unwrap();
+        let min = jiff::SignedDuration::from_mins;
+        let claim = |platform, program, at| s.begin_recheck(platform, program, at, min(5)).unwrap();
+        assert_eq!(claim("threads", "meta", t), None);
+        assert_eq!(claim("threads", "meta", t + min(4)), Some(t));
+        assert_eq!(claim("facebook", "meta", t + min(4)), Some(t));
+        assert_eq!(claim("youtube", "youtube", t + min(4)), None);
+        assert_eq!(claim("facebook", "meta", t + min(5)), None);
+        // The clock was set back: a time still to come holds nothing up.
+        assert_eq!(claim("threads", "meta", t - min(60)), None);
     }
 
     #[test]

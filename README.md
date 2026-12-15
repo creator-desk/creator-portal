@@ -824,7 +824,7 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists` | The playlists view's document |
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
-| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). Exit 0 once it answers or when it was not stopped, 3 for a sign-in to renew, 5 otherwise |
+| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile` or `account`. `cleared` lists the platforms whose stop ended |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
@@ -842,10 +842,11 @@ Every command takes `--json` and prints one document tagged
 | Code | Meaning |
 |---|---|
 | 0 | ok |
+| 1 | any other failure; for `recheck`, not asked now (`waiting`, `busy`): try again later |
 | 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet |
-| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`) |
+| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`); for `recheck`, `signin` |
 | 4 | not found |
-| 5 | upstream (a platform that has blocked the app among them), or a reply whose fate is unknown |
+| 5 | upstream (a platform that has blocked the app among them); for `recheck`, still stopped in any state not named above; or a reply whose fate is unknown |
 | 6 | confirmation needed |
 
 ## Why this stack

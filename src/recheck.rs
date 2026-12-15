@@ -11,6 +11,8 @@
 //! [`AGAIN_AFTER`], whatever came of the last time: one app may read several
 //! platforms, and asking often during a block may make it last.
 
+use std::collections::BTreeMap;
+
 use jiff::{SignedDuration, Timestamp};
 use pk_cli_core::CliError;
 use serde::Serialize;
@@ -63,10 +65,13 @@ impl Recheck {
         }
     }
 
-    /// 0 when the platform reads, 3 when its sign-in needs renewing, else 5.
+    /// 0 when the platform reads, 1 when it was not asked and may be later,
+    /// 2 for a profile to put right, 3 for a sign-in to renew, else 5.
     pub fn exit_code(&self) -> i32 {
         match self.state.as_str() {
             "ok" | "not_stopped" => 0,
+            "waiting" | "busy" => 1,
+            "profile" | "account" => 2,
             "signin" => 3,
             _ => 5,
         }
@@ -91,6 +96,13 @@ pub fn run(cfg: &Config, store: &Store, platform: &str) -> Result<Recheck, CliEr
         let why = "another of the portal's calls on this platform is running";
         return Ok(Recheck::unasked(&p.name, "busy", why.into()));
     };
+    // The runs first: one recorded after this look outranks what is decided
+    // on it, as a snapshot still at work on another platform may record.
+    let mut runs = BTreeMap::new();
+    for q in cfg.platforms() {
+        runs.insert(q.name.clone(), store.last_run(&q.name)?);
+    }
+    let seen = |name: &str| runs.get(name).copied().unwrap_or(0);
     let before = views::status(cfg, store)?;
     let stopped = |name: &str| {
         before
@@ -121,7 +133,13 @@ pub fn run(cfg: &Config, store: &Store, platform: &str) -> Result<Recheck, CliEr
         (allowed, runner::cdhash(&path))
     });
     if let Err(problem) = ask(&p, store) {
-        store.finish_recheck(&p.name, &p.program, problem.state, Some(&problem.detail))?;
+        store.finish_recheck(
+            &p.name,
+            &p.program,
+            seen(&p.name),
+            problem.state,
+            Some(&problem.detail),
+        )?;
         return Ok(Recheck {
             platform: p.name,
             state: problem.state.into(),
@@ -153,7 +171,7 @@ pub fn run(cfg: &Config, store: &Store, platform: &str) -> Result<Recheck, CliEr
         alert::display_name(&p.name)
     );
     for name in &cleared {
-        store.finish_recheck(name, &p.program, "ok", Some(&detail))?;
+        store.finish_recheck(name, &p.program, seen(name), "ok", Some(&detail))?;
     }
     Ok(Recheck {
         platform: p.name,
@@ -372,7 +390,7 @@ exit $(cat "$d/code")
             let r = run(&cfg, &store, name).unwrap();
             assert_eq!((r.state.as_str(), r.asked), ("waiting", false));
             assert!(r.next_at.is_some());
-            assert_eq!(r.exit_code(), 5);
+            assert_eq!(r.exit_code(), 1);
         }
         assert_eq!(calls(d.path()).len(), 1);
 
@@ -387,6 +405,20 @@ exit $(cat "$d/code")
         fails(d.path(), 3, "the token has expired");
         let r = run(&cfg, &store, "instagram").unwrap();
         assert_eq!((r.state.as_str(), r.exit_code()), ("signin", 3));
+    }
+
+    #[test]
+    fn a_run_recorded_while_a_recheck_asks_outranks_it() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let cfg = config(d.path());
+        blocked(&store);
+        let seen = store.last_run("facebook").unwrap();
+        ran(&store, "facebook", "signin", Some("the token has expired"));
+        store
+            .finish_recheck("facebook", "meta", seen, "ok", None)
+            .unwrap();
+        assert!(stopped(&cfg, &store).contains(&"facebook".to_string()));
     }
 
     #[test]
