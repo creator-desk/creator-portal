@@ -29,7 +29,7 @@ use crate::extra::{Pace, Turn};
 use crate::platforms::{Cli, Problem};
 use crate::profile;
 use crate::runner::{self, PlatformLock};
-use crate::store::{hour_of, now, RunRecord, Store};
+use crate::store::{hour_of, now, Known, RunRecord, Store};
 
 /// How long a snapshot waits for another of the portal's calls on the same
 /// platform (a reply, say) before it calls the platform busy.
@@ -44,6 +44,10 @@ const KEY_CHECK_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(30)
 };
 
+/// From how many scheduled runs in a row that could not check a tool's
+/// build the platform counts as stopped.
+pub(crate) const UNCHECKED_RUNS: u32 = 3;
+
 /// Whether the answer must name the build that gave it, matching the binary
 /// found: on macOS, where both are known for a signed binary. A test's
 /// stand-in tools are unsigned scripts.
@@ -54,6 +58,11 @@ const NEED_SIGNATURE: bool = cfg!(target_os = "macos") && !cfg!(test);
 pub(crate) enum KeyFault {
     /// Its key may need a dialog, or it did not say.
     Unsure(String),
+    /// The check did not finish. It can raise no dialog, so this says
+    /// nothing about the key: the Mac had too much to do, most likely.
+    NoAnswer(String),
+    /// The tool itself could not be started, which waiting does not mend.
+    NoStart(String),
     /// It refused the profile, before it read any key.
     Profile(runner::Outcome),
 }
@@ -112,7 +121,7 @@ pub(crate) fn key_reads_for_good(
 ) -> Result<(), String> {
     let command = ["auth", "key", "--json"];
     key_reads(path, &command, args, hash, NEED_SIGNATURE, KEY_ASK_TIMEOUT).map_err(|f| match f {
-        KeyFault::Unsure(why) => why,
+        KeyFault::Unsure(why) | KeyFault::NoAnswer(why) | KeyFault::NoStart(why) => why,
         KeyFault::Profile(o) => o.describe(),
     })
 }
@@ -190,11 +199,14 @@ fn key_reads(
             };
             Err(why.into())
         }
-        runner::Raw::TimedOut(d) => {
-            Err(format!("its key check gave no answer in {} s", d.as_secs()).into())
-        }
-        runner::Raw::Missing(p) => Err(format!("{p} is not installed").into()),
-        runner::Raw::CouldNotStart(e) => Err(format!("its key check could not start: {e}").into()),
+        runner::Raw::TimedOut(d) => Err(KeyFault::NoAnswer(format!(
+            "its key check gave no answer in {} s",
+            d.as_secs()
+        ))),
+        runner::Raw::Missing(p) => Err(KeyFault::NoStart(format!("{p} is not installed"))),
+        runner::Raw::CouldNotStart(e) => Err(KeyFault::NoStart(format!(
+            "its key check could not start: {e}"
+        ))),
     }
 }
 
@@ -205,7 +217,9 @@ pub struct PlatformResult {
     /// every few hours that is not due, unless the run names it), `held`, `blocked` (the platform has
     /// blocked the app), `signin`, `missing`, `unavailable`, `busy`,
     /// `timeout`, `failed`, `profile` (its tool wants another `--profile`),
-    /// `account` (the profile is not the account stored; nothing was kept).
+    /// `account` (the profile is not the account stored; nothing was kept),
+    /// `unchecked` (which build its tool is could not be told, so it was not
+    /// called), `unverified` (so for [`UNCHECKED_RUNS`] runs or more).
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -522,19 +536,36 @@ fn one(
         return Ok(r);
     };
     let path_text = approved_as(&path.display().to_string(), p);
-    let hash = runner::cdhash(&path);
-    let accepted = store.accepted_binary(&p.name)?;
+    let build = runner::build(&path);
     // A binary never run here counts as changed: its first keychain read
     // may ask, unless the build itself says its key reads with no dialog.
-    let changed = match &accepted {
-        Some((old_path, old_hash)) => *old_path != path_text || *old_hash != hash,
-        None => true,
-    };
+    let known = store.known(&p.name, &path_text, &build)?;
     let mut accepted_note = None;
-    if opts.scheduled && changed {
-        let build = format!("{path_text}\n{}", hash.as_deref().unwrap_or(""));
+    // Nothing is known against the tool, so no hold and no alert at first:
+    // the next run asks again.
+    let unsure = |store: &Store, why: &str| -> Result<PlatformResult, CliError> {
+        let times = store.unchecked_runs(&p.name)? + 1;
+        let state = if times < UNCHECKED_RUNS {
+            "unchecked"
+        } else {
+            "unverified"
+        };
+        let detail = format!(
+            "not read: whether {} is the build that ran here before could not be checked ({why}), {times} scheduled run(s) in a row; the next run tries again",
+            p.program
+        );
+        let r = result(&p.name, state, Some(detail));
+        record(store, &r)?;
+        Ok(r)
+    };
+    if let (true, Known::Unread(why)) = (opts.scheduled, &known) {
+        return unsure(store, why);
+    }
+    if opts.scheduled && known == Known::Changed {
+        let hash = build.hash.clone().ok().flatten();
+        let asked = format!("{path_text}\n{}", hash.as_deref().unwrap_or(""));
         let quiet = keys
-            .entry(build)
+            .entry(asked)
             .or_insert_with(|| {
                 key_reads_quietly(&path, &p.profile_args(), hash.as_deref(), NEED_SIGNATURE)
             })
@@ -543,7 +574,7 @@ fn one(
         let with = with.map_or(String::new(), |n| format!(" with the profile `{n}`"));
         match quiet {
             Ok(()) => {
-                store.accept_binary(&p.name, &path_text, hash.as_deref())?;
+                store.accept_build(&p.name, &path_text, &build)?;
                 accepted_note = Some(format!(
                     "a new build of {}: its key reads with no dialog (`auth key --no-dialog`: grant always), so this run accepted it",
                     p.program
@@ -556,6 +587,12 @@ fn one(
                 let named = p.profile.as_ref();
                 let problem = profile::refused(&p.name, &p.program, named, &what, &o);
                 let r = result(&p.name, problem.state, Some(problem.detail));
+                record(store, &r)?;
+                return Ok(r);
+            }
+            Err(KeyFault::NoAnswer(why)) => return unsure(store, &why),
+            Err(KeyFault::NoStart(why)) => {
+                let r = result(&p.name, "failed", Some(format!("{}: {why}", p.program)));
                 record(store, &r)?;
                 return Ok(r);
             }
@@ -617,7 +654,7 @@ fn one(
                 extra = Some((cli.clone(), posts.clone()));
             }
             if !opts.scheduled {
-                store.accept_binary(&p.name, &path_text, hash.as_deref())?;
+                store.accept_build(&p.name, &path_text, &build)?;
                 store.clear_hold(&p.name)?;
             }
             PlatformResult {
@@ -784,9 +821,7 @@ esac"#
             let mut store = Store::open(&d.path().join(name)).unwrap();
             for (p, prog) in [("youtube", &yt), ("tiktok", &tt)] {
                 let path = prog.display().to_string();
-                store
-                    .accept_binary(p, &path, runner::cdhash(prog).as_deref())
-                    .unwrap();
+                store.accept_build(p, &path, &runner::build(prog)).unwrap();
                 let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours);
                 store
                     .record_run(&RunRecord {
@@ -1048,9 +1083,9 @@ printf '%s' "$last" > "$0.text""#,
         cfg.set("alert_command", &tool.display().to_string())
             .unwrap();
         let mut store = Store::open(&d.path().join("data")).unwrap();
-        let hash = runner::cdhash(&pixoo);
+        let hash = runner::build(&pixoo);
         store
-            .accept_binary("divoom", &pixoo.display().to_string(), hash.as_deref())
+            .accept_build("divoom", &pixoo.display().to_string(), &hash)
             .unwrap();
         crate::alert::send_now(&cfg, &store, "a test").unwrap();
         let opts = Options {
@@ -1313,7 +1348,8 @@ fi
         }
         assert_eq!(calls("auth key --no-dialog --json"), 2);
         let path = cli.display().to_string();
-        assert_eq!(store.accepted_binary("tiktok").unwrap().unwrap().0, path);
+        let known = store.known("tiktok", &path, &runner::build(&cli));
+        assert_eq!(known.unwrap(), Known::Same);
 
         // The accepted build is not asked again.
         let r = run(&cfg, &mut store, &opts(true)).unwrap();
@@ -1325,7 +1361,7 @@ fi
 
         // An interactive run accepts what it finds without asking.
         store
-            .accept_binary("youtube", "/somewhere/else", None)
+            .accept_build("youtube", "/somewhere/else", &runner::build(&cli))
             .unwrap();
         let r = run(&cfg, &mut store, &opts(false)).unwrap();
         assert_eq!(r.platforms[0].state, "ok");
@@ -1340,7 +1376,7 @@ fi
         };
         let quiet = |path: &Path, hash: Option<&str>, need: bool| {
             key_reads_quietly(path, &[], hash, need).map_err(|e| match e {
-                KeyFault::Unsure(why) => why,
+                KeyFault::Unsure(why) | KeyFault::NoAnswer(why) | KeyFault::NoStart(why) => why,
                 KeyFault::Profile(o) => panic!("{}", o.describe()),
             })
         };
@@ -1411,7 +1447,7 @@ fi
         );
         store.clear_hold("youtube").unwrap();
         store
-            .accept_binary("youtube", "/somewhere/else/yt", None)
+            .accept_build("youtube", "/somewhere/else/yt", &runner::build(&yt))
             .unwrap();
         let scheduled = Options {
             scheduled: true,
@@ -1455,6 +1491,102 @@ fi
     }
 
     #[test]
+    fn a_signature_that_cannot_be_read_is_not_a_new_build() {
+        let d = tempfile::tempdir().unwrap();
+        let yt = fake_cli(d.path(), "yt", SOCIAL);
+        let tool = fake_cli(d.path(), "notify", r#"echo sent >> "$0.sent""#);
+        let sent = || {
+            std::fs::read_to_string(format!("{}.sent", tool.display()))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let slow = |on: bool| {
+            let f = yt.with_extension("no-answer");
+            if on {
+                std::fs::write(f, "").unwrap()
+            } else {
+                std::fs::remove_file(f).unwrap()
+            }
+        };
+        let mut cfg = Config {
+            platforms: Some(vec![platform("youtube", &yt)]),
+            ..Config::default()
+        };
+        cfg.set("alert_command", &tool.display().to_string())
+            .unwrap();
+        let mut store = Store::open(&d.path().join("data")).unwrap();
+        crate::alert::send_now(&cfg, &store, "a test").unwrap();
+        let mut go = |scheduled| {
+            let opts = Options {
+                scheduled,
+                again: true,
+                only: vec![],
+            };
+            let r = run(&cfg, &mut store, &opts).unwrap();
+            assert!(store.hold("youtube").unwrap().is_none());
+            let shown = crate::views::status(&cfg, &store).unwrap()[0].state.clone();
+            (r.platforms[0].state.clone(), shown, sent())
+        };
+        let is = |state: &str, shown: &str, sent| (state.to_string(), shown.to_string(), sent);
+        assert_eq!(go(false), is("ok", "ok", 1));
+
+        // The very file a person ran: read as ever.
+        slow(true);
+        assert_eq!(go(true), is("ok", "ok", 1));
+
+        // Another file, the signature unread: left alone in silence, then
+        // told once as a stop, and read again once the signature is.
+        std::fs::remove_file(&yt).unwrap();
+        fake_cli(d.path(), "yt", SOCIAL);
+        assert_eq!(go(true), is("unchecked", "ok", 1));
+        assert_eq!(go(true), is("unchecked", "ok", 1));
+        assert_eq!(go(true), is("unverified", "unverified", 2));
+        assert_eq!(go(true), is("unverified", "unverified", 2));
+        // An interactive run reads it, and keeps what was accepted.
+        assert_eq!(go(false), is("ok", "ok", 2));
+        assert_eq!(go(true), is("unchecked", "ok", 2), "counted afresh");
+        slow(false);
+        assert_eq!(go(true), is("ok", "ok", 3), "the same build after all");
+        slow(true);
+        assert_eq!(go(true), is("ok", "ok", 3), "and its new file is known");
+    }
+
+    #[test]
+    fn a_key_check_with_no_answer_holds_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let yt = fake_cli(d.path(), "yt", "[ \"$1\" = auth ] && exec sleep 10\nexit 2");
+        let cfg = Config {
+            platforms: Some(vec![platform("youtube", &yt)]),
+            ..Config::default()
+        };
+        let mut store = Store::open(&d.path().join("data")).unwrap();
+        let opts = Options {
+            scheduled: true,
+            again: true,
+            only: vec![],
+        };
+        let r = run(&cfg, &mut store, &opts).unwrap();
+        assert_eq!(r.platforms[0].state, "unchecked");
+        assert!(store.hold("youtube").unwrap().is_none());
+        assert_eq!(store.last_call_hour("youtube").unwrap(), None);
+
+        // One that cannot start at all has failed, and says why.
+        // (No such interpreter, then one that may not be run.)
+        for (by, why) in [
+            ("/no/such/one", "is not installed"),
+            ("/", "could not start"),
+        ] {
+            std::fs::write(&yt, format!("#!{by}\n")).unwrap();
+            let r = run(&cfg, &mut store, &opts).unwrap();
+            let detail = r.platforms[0].detail.clone().unwrap();
+            assert_eq!(r.platforms[0].state, "failed", "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            assert!(store.hold("youtube").unwrap().is_none());
+        }
+    }
+
+    #[test]
     fn a_sign_in_to_renew_is_its_own_state() {
         let d = tempfile::tempdir().unwrap();
         let cli = fake_cli(
@@ -1469,11 +1601,7 @@ fi
         };
         let mut store = Store::open(&d.path().join("data")).unwrap();
         store
-            .accept_binary(
-                "tiktok",
-                &cli.display().to_string(),
-                runner::cdhash(&cli).as_deref(),
-            )
+            .accept_build("tiktok", &cli.display().to_string(), &runner::build(&cli))
             .unwrap();
         let r = run(
             &cfg,
@@ -1524,11 +1652,7 @@ printf '%s' "$last" > "$0.text""#,
         cfg.set("alert_blocks", "on").unwrap();
         let mut store = Store::open(&d.path().join("data")).unwrap();
         store
-            .accept_binary(
-                "youtube",
-                &yt.display().to_string(),
-                runner::cdhash(&yt).as_deref(),
-            )
+            .accept_build("youtube", &yt.display().to_string(), &runner::build(&yt))
             .unwrap();
 
         crate::alert::send_now(&cfg, &store, "a test").unwrap();
@@ -1593,11 +1717,7 @@ printf '%s' "$last" > "$0.text""#,
         cfg.set("followers_hour", "0").unwrap();
         let mut store = Store::open(&d.path().join("data")).unwrap();
         store
-            .accept_binary(
-                "youtube",
-                &yt.display().to_string(),
-                runner::cdhash(&yt).as_deref(),
-            )
+            .accept_build("youtube", &yt.display().to_string(), &runner::build(&yt))
             .unwrap();
         // A reading a day before this run's.
         let day_before = hour_of(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24));
@@ -1622,10 +1742,10 @@ printf '%s' "$last" > "$0.text""#,
         assert!(f.error.unwrap().contains("followers --send"));
 
         store
-            .accept_binary(
+            .accept_build(
                 "followers_command",
                 &serde_json::to_string(&[tool.display().to_string()]).unwrap(),
-                runner::cdhash(&tool).as_deref(),
+                &runner::build(&tool),
             )
             .unwrap();
         let r = run(&cfg, &mut store, &opts(true)).unwrap();
@@ -1702,11 +1822,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         .unwrap();
         let mut store = Store::open(&d.path().join("data")).unwrap();
         store
-            .accept_binary(
-                "youtube",
-                &yt.display().to_string(),
-                runner::cdhash(&yt).as_deref(),
-            )
+            .accept_build("youtube", &yt.display().to_string(), &runner::build(&yt))
             .unwrap();
         let scheduled = Options {
             scheduled: true,
@@ -1958,10 +2074,8 @@ printf '%s\n=====\n' "$last" >> "$0.sent""#,
         // A build that had been let in, its profile since gone.
         cfg.set("profile.divoom", "gone").unwrap();
         let with = format!("{} --profile gone", tool.display());
-        let hash = runner::cdhash(&tool);
-        store
-            .accept_binary("divoom", &with, hash.as_deref())
-            .unwrap();
+        let hash = runner::build(&tool);
+        store.accept_build("divoom", &with, &hash).unwrap();
         let r = run(&cfg, &mut store, &every_hour).unwrap();
         assert_eq!(r.platforms[0].state, "profile");
         assert!(r.platforms[0]

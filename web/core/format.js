@@ -32,6 +32,8 @@ export const STATES = {
   unavailable: ["Not social/v1", "serious"],
   timeout: ["Timed out", "serious"],
   failed: ["Failed", "critical"],
+  unchecked: ["Tool not checked yet", "neutral"],
+  unverified: ["Tool could not be checked", "serious"],
   never: ["No snapshot yet", "neutral"],
   skipped: ["Stored this hour", "good"],
 };

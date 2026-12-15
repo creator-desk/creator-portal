@@ -306,8 +306,7 @@ A scheduled run never calls a tool in a way that could put up a dialog:
   tool's key with the keychain's dialogs turned off and cannot put one up.
   If that very build read its key with grant `always`, the run accepts it
   and reads the platform, and the run's result says so. Otherwise (a key
-  that would need a dialog, a tool without that command, or no answer in
-  30 seconds) the portal holds that platform ("held for you") until an
+  that would need a dialog, or a tool without that command) the portal holds that platform ("held for you") until an
   interactive run: `creator-portal snapshot`, or Refresh in the portal. A
   tool that refuses the profile (missing, unknown, or too old for
   `--profile`) is not held: the platform shows as "Profile to set", and the
@@ -315,6 +314,16 @@ A scheduled run never calls a tool in a way that could put up a dialog:
   build is asked once per run and profile, however many platforms it
   reads. A changed profile counts as a new build, since it may read another
   keychain item.
+- A build the portal could not check is not taken for a new one. When
+  `codesign` gives no answer about a tool in 5 seconds (a Mac with too much
+  to do), the tool still counts as the one that ran here if its file is
+  untouched since its signature was last read: the same device, inode, size,
+  and modification and change times. Otherwise, or when the key check
+  itself gives no answer in 30 seconds, that run leaves the platform alone
+  and the next hourly run tries again, with no hold and no alert. (A tool
+  that cannot be started at all shows as "Failed".) After
+  three such runs in a row it shows as "Tool could not be checked" and the
+  alerts tell it once.
 - When a call runs out of time, most likely on such a dialog, the platform
   is held the same way.
 - An interactive run accepts the binary it finds and lifts the hold once
@@ -373,7 +382,9 @@ sends no test. Each message is written for a person on a phone:
   command's own `--profile`), where the keychain may ask once: choose
   Always Allow. It posts nothing. For a tool with no `auth key`, or to see a
   message arrive in a new channel, `creator-portal alert "<text>"` posts
-  that text and allows the command. One that runs out of time (30 seconds) is not called unattended
+  that text and allows the command. When `codesign` gives no answer about
+  the tool in 5 seconds, `alert` and `followers --send` stop before posting
+  and allow nothing: run them again. One that runs out of time (30 seconds) is not called unattended
   again until it has run interactively once more.
 - An alert that fails does not fail the run, and is in its output (`alert`
   in `--json`, a warning otherwise). `creator-portal status` says whether
@@ -844,7 +855,7 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists` | The playlists view's document |
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
-| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile` or `account`. `cleared` lists the platforms whose stop ended |
+| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile`, `account` or `unverified`. `cleared` lists the platforms whose stop ended |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |

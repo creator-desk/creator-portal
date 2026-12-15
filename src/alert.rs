@@ -33,9 +33,9 @@ use crate::config::Config;
 use crate::kept;
 use crate::notice::{self, names, when, Notice};
 pub(crate) use crate::notice::{escape, header, mrkdwn};
-use crate::runner::{self, Raw};
-use crate::snapshot::PlatformResult;
-use crate::store::Store;
+use crate::runner::{self, Build, Raw};
+use crate::snapshot::{PlatformResult, UNCHECKED_RUNS};
+use crate::store::{Known, Store};
 
 pub const ALERT_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(2)
@@ -93,6 +93,7 @@ pub fn stopped(state: &str) -> bool {
             | "failed"
             | "profile"
             | "account"
+            | "unverified"
     )
 }
 
@@ -124,7 +125,8 @@ pub struct Sent {
 /// The news in one run's results, against what was last `told`: each
 /// platform stopped in a state it was not told in, and each told stopped
 /// that reads again. A hold that follows a told timeout is the timeout's
-/// own consequence, and a plain failure after any told stop is the same
+/// own consequence, and a plain failure (or a tool that could not be
+/// checked) after any told stop is the same
 /// news: it still cannot be read, and asks nothing new of anyone. A
 /// platform the run did not call (skipped, busy) is left as it was.
 pub fn events(told: &Told, results: &[PlatformResult]) -> Vec<Event> {
@@ -135,7 +137,7 @@ pub fn events(told: &Told, results: &[PlatformResult]) -> Vec<Event> {
             if stopped(&r.state) {
                 was != Some(r.state.as_str())
                     && !(r.state == "held" && was == Some("timeout"))
-                    && !(r.state == "failed" && was.is_some())
+                    && !(matches!(r.state.as_str(), "failed" | "unverified") && was.is_some())
             } else {
                 r.state == "ok" && was.is_some()
             }
@@ -163,6 +165,8 @@ pub(crate) fn label(state: &str) -> &str {
         "failed" => "Failed",
         "profile" => "Profile to set",
         "account" => "Profile is another account",
+        "unchecked" => "Tool not checked yet",
+        "unverified" => "Tool could not be checked",
         "never" => "No snapshot yet",
         other => other,
     }
@@ -324,6 +328,10 @@ fn stop_words(group: &[&(Event, Facts)], now: &Zoned) -> Notice {
             format!("The portal could not use what `{tool}` answered."),
             format!("{again}. If no message follows that it works, update `{tool}` on the Mac."),
         ),
+        "unverified" => (
+            format!("The Mac gave no answer when the portal checked `{tool}`, {UNCHECKED_RUNS} reads in a row. It may be overloaded."),
+            format!("{again}. {follows} If none comes within a day, restart the Mac."),
+        ),
         "profile" => (
             format!("`{tool}` does not know which account to use."),
             "the portal's Health card on the Mac says what to set.".into(),
@@ -417,16 +425,11 @@ pub(crate) fn approval(cmd: &[String], key: &str, store: &Store) -> Approval {
     let Some(path) = runner::resolve(program) else {
         return Approval::NotInstalled(format!("{program} is not installed"));
     };
-    let hash = match runner::read_cdhash(&path) {
-        Ok(h) => h,
-        Err(e) => return Approval::Unreadable(e),
-    };
-    match store.accepted_binary(key) {
+    match store.known(key, &approved_as(&path, lead), &runner::build(&path)) {
         Err(e) => Approval::Unreadable(e.to_string()),
-        Ok(Some((c, kept))) if c == approved_as(&path, lead) && kept == hash => {
-            Approval::Allowed(path)
-        }
-        Ok(_) => Approval::NotAllowed(format!(
+        Ok(Known::Unread(why)) => Approval::Unreadable(why),
+        Ok(Known::Same) => Approval::Allowed(path),
+        Ok(Known::Changed) => Approval::NotAllowed(format!(
             "this {key} (this build of {program}, with these arguments) has not run here \
              interactively yet; its first keychain read may ask for permission"
         )),
@@ -773,7 +776,7 @@ pub fn allow(cfg: &Config, store: &Store) -> Result<PathBuf, CliError> {
     };
     let path = runner::resolve(program)
         .ok_or_else(|| CliError::NotFound(format!("{program} is not installed")))?;
-    let hash = runner::cdhash(&path);
+    let (build, hash) = readable(&path)?;
     crate::snapshot::key_reads_for_good(&path, &key_args(lead), hash.as_deref()).map_err(
         |why| {
             CliError::Other(format!("{program} is not allowed: {why}")).with_remedy(
@@ -781,8 +784,17 @@ pub fn allow(cfg: &Config, store: &Store) -> Result<PathBuf, CliError> {
             )
         },
     )?;
-    store.accept_binary(BINARY_KEY, &approved_as(&path, lead), hash.as_deref())?;
+    store.accept_build(BINARY_KEY, &approved_as(&path, lead), &build)?;
     Ok(path)
+}
+
+/// The build at `path` and its hash, or why it cannot be allowed now.
+fn readable(path: &Path) -> Result<(Build, Option<String>), CliError> {
+    let build = runner::build(path);
+    match build.hash.clone() {
+        Ok(hash) => Ok((build, hash)),
+        Err(why) => Err(CliError::Other(format!("not allowed: {why}")).with_remedy("try again")),
+    }
 }
 
 fn not_set(key: &str) -> CliError {
@@ -820,13 +832,11 @@ pub(crate) fn send_and_allow(
     };
     let path = runner::resolve(program)
         .ok_or_else(|| CliError::NotFound(format!("{program} is not installed")))?;
+    // Before anything is posted: one that cannot be read is not allowed.
+    let (build, _) = readable(&path)?;
     let skipped =
         call(&path, lead, text, blocks, &store.dir).map_err(|(why, _)| CliError::Upstream(why))?;
-    store.accept_binary(
-        key,
-        &approved_as(&path, lead),
-        runner::cdhash(&path).as_deref(),
-    )?;
+    store.accept_build(key, &approved_as(&path, lead), &build)?;
     Ok((path, skipped))
 }
 
@@ -965,6 +975,7 @@ mod tests {
             "failed",
             "profile",
             "account",
+            "unverified",
         ] {
             assert!(stopped(state));
             for name in ["threads", "website", "affiliate", "divoom extra reads"] {
@@ -1037,8 +1048,40 @@ mod tests {
     fn a_plain_failure_after_a_told_stop_is_no_news() {
         let told: Told = [("threads".to_string(), "blocked".to_string())].into();
         assert!(events(&told, &[result("threads", "failed", None)]).is_empty());
+        assert!(events(&told, &[result("threads", "unverified", None)]).is_empty());
+        assert!(events(&Told::new(), &[result("threads", "unchecked", None)]).is_empty());
         assert_eq!(events(&told, &[result("threads", "signin", None)]).len(), 1);
         assert_eq!(events(&told, &[result("threads", "ok", None)]).len(), 1);
+    }
+
+    #[test]
+    fn a_tool_whose_signature_cannot_be_read_is_neither_allowed_nor_posted_through() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let tool = script(d.path(), r#"echo "$*" >> "$0.sent""#);
+        let posted = || PathBuf::from(format!("{}.sent", tool.display())).exists();
+        let mut cfg = Config::default();
+        cfg.set("alert_command", &tool.display().to_string())
+            .unwrap();
+        let slow = tool.with_extension("no-answer");
+        std::fs::write(&slow, "").unwrap();
+        for e in [
+            send_now(&cfg, &store, "a text").unwrap_err(),
+            allow(&cfg, &store).unwrap_err(),
+        ] {
+            assert!(e.to_string().contains("codesign gave no answer"), "{e}");
+        }
+        assert!(!posted());
+        let approval = || approval(&cfg.alert_command, BINARY_KEY, &store);
+        assert!(matches!(approval(), Approval::Unreadable(_)));
+
+        // Once allowed, the same file stays allowed while it cannot be read.
+        std::fs::remove_file(&slow).unwrap();
+        assert!(matches!(approval(), Approval::NotAllowed(_)));
+        send_now(&cfg, &store, "a text").unwrap();
+        assert!(posted());
+        std::fs::write(&slow, "").unwrap();
+        assert!(matches!(approval(), Approval::Allowed(_)));
     }
 
     #[test]

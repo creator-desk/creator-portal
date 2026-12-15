@@ -38,7 +38,8 @@ pub struct PlatformStatus {
     /// hours more: three hours for an hourly platform),
     /// `held` (waits for a person), `signin` (the sign-in needs renewing),
     /// `blocked` (the platform has blocked the app), `unavailable`, `missing`, `busy`, `timeout`, `failed`,
-    /// `profile` (its tool wants another `--profile`), `account` (the profile is not the account stored), `never`.
+    /// `profile` (its tool wants another `--profile`), `account` (the profile is not the account stored),
+    /// `unverified` (which build its tool is could not be told, several runs in a row), `never`.
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -70,7 +71,7 @@ pub fn status(cfg: &Config, store: &Store) -> Result<Vec<PlatformStatus>, CliErr
             .query_row(
                 "SELECT at, state, detail FROM (
                    SELECT finished_at AS at, state, detail, id, 0 AS recheck FROM runs
-                   WHERE platform = ?1 AND state != 'skipped'
+                   WHERE platform = ?1 AND state NOT IN ('skipped', 'unchecked')
                    UNION ALL
                    SELECT at, state, detail, run, 1 FROM rechecks
                    WHERE platform = ?1 AND state IS NOT NULL)

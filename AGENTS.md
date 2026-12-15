@@ -73,7 +73,9 @@ why it is built this way; read it first.
   given now) only as `auth key --no-dialog --json`, which cannot raise a
   dialog. It accepts the build when that build read its key with grant
   `always`, and otherwise holds the platform, as it holds one whose call
-  timed out (`snapshot.rs`). A tool that refuses the profile there has read
+  timed out (`snapshot.rs`). A build that could not be checked is neither:
+  the run leaves it alone (`unchecked`, then `unverified` from the third run
+  in a row), and nothing is held. A tool that refuses the profile there has read
   no key, so it is not held: the state is `profile`, and the next run that
   is due asks again. The alert tool and the followers card's command have no
   such check: a scheduled run calls only the command that has run

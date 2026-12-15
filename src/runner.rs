@@ -343,20 +343,65 @@ pub fn safe_name(s: &str) -> String {
         .collect()
 }
 
-/// The code-signing hash of a binary (macOS), so a scheduled run can tell a
-/// new build, whose first keychain read raises a dialog, from the one a
-/// person already allowed.
-pub fn cdhash(program: &Path) -> Option<String> {
-    read_cdhash(program).ok().flatten()
+/// Which build a program is, so a scheduled run can tell a new one, whose
+/// first keychain read raises a dialog, from the one a person already
+/// allowed (`Store::known`).
+#[derive(Debug, Clone)]
+pub struct Build {
+    /// Its code-signing hash (macOS): `None` for a program with none, an
+    /// error when the read did not finish, which says nothing about it.
+    pub hash: Result<Option<String>, String>,
+    /// Its file ([`file_id`]), as it was before the hash was read: a file
+    /// replaced meanwhile never passes for the one the hash is of.
+    pub file: Option<String>,
+}
+
+/// Read which build `program` is.
+pub fn build(program: &Path) -> Build {
+    let file = file_id(program);
+    Build {
+        hash: read_cdhash(program),
+        file,
+    }
+}
+
+/// A file as the disk knows it: its device, inode, size, and modification
+/// and change times. The system sets the change time on every write, rename
+/// and change of the times themselves, so a file copied over another or
+/// signed again is never the same, whatever modification time it was given.
+#[cfg(unix)]
+fn file_id(p: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    Some(format!(
+        "{}:{}:{}:{}.{}:{}.{}",
+        m.dev(),
+        m.ino(),
+        m.size(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec()
+    ))
+}
+
+#[cfg(not(unix))]
+fn file_id(_: &Path) -> Option<String> {
+    None
 }
 
 /// How long `codesign` may take to read a binary's signature.
 pub const CDHASH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// [`cdhash`], telling "no signature" (`Ok(None)`) from a read that did not
-/// finish (a stalled volume) or could not start: `Err`, never a wait past
+/// A binary's code-signing hash, telling "no signature" (`Ok(None)`) from a
+/// read that did not finish (a stalled volume, a Mac with too much to do) or could not start: `Err`, never a wait past
 /// [`CDHASH_TIMEOUT`].
-pub fn read_cdhash(program: &Path) -> Result<Option<String>, String> {
+fn read_cdhash(program: &Path) -> Result<Option<String>, String> {
+    // A test's stand-in for a `codesign` that gives no answer.
+    #[cfg(test)]
+    if program.with_extension("no-answer").exists() {
+        return Err("codesign gave no answer".into());
+    }
     if !cfg!(target_os = "macos") {
         return Ok(None);
     }
