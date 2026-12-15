@@ -51,7 +51,7 @@ const NEED_SIGNATURE: bool = cfg!(target_os = "macos") && !cfg!(test);
 
 /// Why a build's key check did not let a scheduled run accept it.
 #[derive(Debug, Clone, PartialEq)]
-enum KeyFault {
+pub(crate) enum KeyFault {
     /// Its key may need a dialog, or it did not say.
     Unsure(String),
     /// It refused the profile, before it read any key.
@@ -88,11 +88,48 @@ fn key_reads_quietly(
     hash: Option<&str>,
     need_signature: bool,
 ) -> Result<(), KeyFault> {
-    let mut args = ["auth", "key", "--no-dialog", "--json"]
-        .map(String::from)
-        .to_vec();
+    let command = ["auth", "key", "--no-dialog", "--json"];
+    key_reads(
+        path,
+        &command,
+        profile,
+        hash,
+        need_signature,
+        KEY_CHECK_TIMEOUT,
+    )
+}
+
+/// How long an interactive key read waits for the keychain's answer.
+const KEY_ASK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Interactive: the same check as `auth key --json`, which may put up the
+/// keychain's dialog: whether the build at `path` read its key and may from
+/// now on without asking. `args` say which key.
+pub(crate) fn key_reads_for_good(
+    path: &std::path::Path,
+    args: &[String],
+    hash: Option<&str>,
+) -> Result<(), String> {
+    let command = ["auth", "key", "--json"];
+    key_reads(path, &command, args, hash, NEED_SIGNATURE, KEY_ASK_TIMEOUT).map_err(|f| match f {
+        KeyFault::Unsure(why) => why,
+        KeyFault::Profile(o) => o.describe(),
+    })
+}
+
+fn key_reads(
+    path: &std::path::Path,
+    command: &[&str],
+    profile: &[String],
+    hash: Option<&str>,
+    need_signature: bool,
+    timeout: Duration,
+) -> Result<(), KeyFault> {
+    let mut args: Vec<String> = command.iter().map(|a| a.to_string()).collect();
+    // As a person would type it: without the flag for the document.
+    let asked = command[..command.len() - 1].join(" ");
     args.extend_from_slice(profile);
-    match runner::run_raw(path, &args, KEY_CHECK_TIMEOUT) {
+    match runner::run_raw(path, &args, timeout) {
         runner::Raw::Exited {
             code,
             stdout,
@@ -113,10 +150,7 @@ fn key_reads_quietly(
                     .map(|l| format!(": {}", l.trim()))
                     .unwrap_or_default();
                 let code = code.map_or("on a signal".into(), |c| c.to_string());
-                return Err(format!(
-                    "it gave no `auth key --no-dialog` answer (exit {code}{said})"
-                )
-                .into());
+                return Err(format!("it gave no `{asked}` answer (exit {code}{said})").into());
             };
             let ran = doc.pointer("/signing/cdhash").and_then(Value::as_str);
             match (ran, hash) {
@@ -325,7 +359,8 @@ pub fn run(cfg: &Config, store: &mut Store, opts: &Options) -> Result<SnapshotRu
         if let Some(a) = &affiliate {
             let state = match a.state.as_str() {
                 "ok" => Some("ok"),
-                "endpoint" | "missing" => Some("failed"),
+                "endpoint" => Some("unavailable"),
+                "missing" => Some("missing"),
                 _ => None,
             };
             if let Some(state) = state {
@@ -1027,8 +1062,11 @@ printf '%s' "$last" > "$0.text""#,
         assert_eq!(r.platforms[0].state, "ok");
         assert!(r.alert.unwrap().sent);
         let text = std::fs::read_to_string(format!("{}.text", tool.display())).unwrap();
-        assert!(text.contains("\ndivoom extra reads: Failed ("), "{text}");
-        assert!(text.contains("ReturnCode 19"), "{text}");
+        assert!(
+            text.starts_with("Creator portal: Divoom refused some reads.\n"),
+            "{text}"
+        );
+        assert!(!text.contains("ReturnCode"), "{text}");
         let calls = std::fs::read_to_string(format!("{}.calls", pixoo.display())).unwrap();
         assert!(calls.contains("rewards"));
         for after in ["contest", "followers", "following", "messages"] {
@@ -1513,10 +1551,12 @@ printf '%s' "$last" > "$0.text""#,
         .unwrap();
         assert!(r.alert.unwrap().sent);
         let card: serde_json::Value = serde_json::from_str(&read("stdin")).unwrap();
-        assert_eq!(card[0]["text"]["text"], "Creator portal: YouTube stopped");
-        assert_eq!(card[1]["fields"][0]["text"], "*State*\nFailed");
+        assert_eq!(
+            card[0]["text"]["text"],
+            ":warning: YouTube stopped updating"
+        );
         assert!(
-            read("text").contains("\nyoutube: Failed ("),
+            read("text").starts_with("Creator portal: YouTube stopped updating.\n"),
             "the text stays the fallback"
         );
         let left: Vec<String> = std::fs::read_dir(&store.dir)
@@ -1698,10 +1738,11 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         let a = sched(&mut store).alert.unwrap();
         assert!(a.sent);
         let m = &sent()[1];
-        assert!(m.starts_with("send alerts|creator-portal, scheduled snapshot of "));
-        assert!(m.contains("\nyoutube: Failed ("), "{m}");
-        assert!(m.contains("the service answered 503"), "{m}");
-        assert!(!m.contains(" since "), "it began this hour: {m}");
+        assert!(
+            m.starts_with("send alerts|Creator portal: YouTube stopped updating.\n"),
+            "{m}"
+        );
+        assert!(!m.contains("503"), "{m}");
         assert!(sched(&mut store).alert.is_none(), "told once");
         assert_eq!(
             crate::alert::status(&cfg, &store).unwrap()["told_stopped"],
@@ -1711,7 +1752,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         // Up again: told once.
         down(false);
         assert!(sched(&mut store).alert.unwrap().sent);
-        assert!(sent()[2].ends_with("\nyoutube: reads again\n"));
+        assert!(sent()[2].ends_with("|Creator portal: YouTube is updating again.\n"));
         assert!(sched(&mut store).alert.is_none());
         assert_eq!(sent().len(), 3);
 
@@ -1753,7 +1794,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         };
         assert!(run(&quiet, &mut store, &scheduled).unwrap().alert.is_none());
         assert!(sched(&mut store).alert.unwrap().sent);
-        assert!(sent()[5].contains("\nyoutube: Failed ("));
+        assert!(sent()[5].contains("YouTube stopped updating"));
         down(false);
         sched(&mut store);
         assert_eq!(sent().len(), 7);
@@ -1771,7 +1812,7 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
         assert_eq!(sent().len(), 7);
         crate::alert::send_now(&cfg, &store, "back").unwrap();
         assert!(sched(&mut store).alert.unwrap().sent);
-        assert!(sent()[8].contains("\nyoutube: Failed ("));
+        assert!(sent()[8].contains("YouTube stopped updating"));
 
         // The arguments are part of what was allowed: another profile may
         // read another keychain item.
@@ -1803,11 +1844,8 @@ printf '%s %s|%s\n=====\n' "$1" "$2" "$last" >> "$0.sent""#,
                 .sent
         );
         let m = sent().pop().unwrap();
-        assert!(
-            m.starts_with("send elsewhere|creator-portal, scheduled snapshot"),
-            "{m}"
-        );
-        assert!(m.contains("\nyoutube: Failed ("), "{m}");
+        assert!(m.starts_with("send elsewhere|Creator portal: "), "{m}");
+        assert!(m.contains("YouTube stopped updating"), "{m}");
         assert!(run(&other, &mut store, &scheduled).unwrap().alert.is_none());
     }
 

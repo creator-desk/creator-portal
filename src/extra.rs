@@ -28,6 +28,9 @@ use crate::runner::{self, FileLock, PlatformLock};
 use crate::snapshot::{later, PlatformResult};
 use crate::store::now;
 
+/// After the platform's name, what its extra reads are called in the alerts.
+pub const SUFFIX: &str = " extra reads";
+
 const SCHEMA: &str = "creator-portal-extra-reads/v1";
 const GAP: Duration = if cfg!(test) {
     Duration::ZERO
@@ -297,8 +300,11 @@ impl Pace {
             Some(_) => Some("failed"),
             None => clean.then_some("ok"),
         };
-        let told = state
-            .map(|s| crate::snapshot::result(&format!("{} extra reads", self.platform), s, detail));
+        let next_at = detail.is_some().then(|| k.next.clone());
+        let told = state.map(|s| PlatformResult {
+            next_at,
+            ..crate::snapshot::result(&format!("{}{SUFFIX}", self.platform), s, detail)
+        });
         (self.warnings, told)
     }
 }

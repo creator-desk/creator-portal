@@ -6,7 +6,9 @@
 //! one told stopped that reads again, are news. The configured
 //! `alert_command` (a program, then its arguments) is run at most once per
 //! scheduled run, and only for a run with news, with the message as its
-//! last argument, for at most [`ALERT_TIMEOUT`]. What was told moves on
+//! last argument, for at most [`ALERT_TIMEOUT`]. The channel is for
+//! problems only: a platform that stops in another way than was told is
+//! told again only when that asks something else of the person. What was told moves on
 //! only once a message has gone, so news a run could not send, or a run
 //! that ended before sending, is news again for the next run, and nothing
 //! is told twice. Nothing is retried within a run. What was told belongs
@@ -14,19 +16,23 @@
 //!
 //! The command is called like a platform's tool: a scheduled run calls it
 //! only as it last ran interactively, binary and arguments alike
-//! (`creator-portal alert` sends a test and allows it), and one that timed
+//! (`creator-portal alert` has it read its key, which posts nothing, and
+//! allows it), and one that timed
 //! out is not called again until it has run there once more.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp, Zoned};
 use pk_cli_core::CliError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::Config;
 use crate::kept;
+use crate::notice::{self, names, when, Notice};
+pub(crate) use crate::notice::{escape, header, mrkdwn};
 use crate::runner::{self, Raw};
 use crate::snapshot::PlatformResult;
 use crate::store::Store;
@@ -41,7 +47,7 @@ pub const ALERT_TIMEOUT: Duration = if cfg!(test) {
 /// platforms' binaries.
 pub(crate) const BINARY_KEY: &str = "alert_command";
 
-/// The most of a tool's own message an alert quotes.
+/// The most of an error kept for `status`.
 const DETAIL_CHARS: usize = 300;
 
 /// What the alerts last told, through which command, and the last attempt.
@@ -101,6 +107,9 @@ pub struct Event {
     pub since: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// When its reads run next, where the result says so itself.
+    #[serde(skip)]
+    pub next_at: Option<String>,
 }
 
 /// What a scheduled run did about its news.
@@ -115,15 +124,18 @@ pub struct Sent {
 /// The news in one run's results, against what was last `told`: each
 /// platform stopped in a state it was not told in, and each told stopped
 /// that reads again. A hold that follows a told timeout is the timeout's
-/// own consequence. A platform the run did not call (skipped, busy) is
-/// left as it was.
+/// own consequence, and a plain failure after any told stop is the same
+/// news: it still cannot be read, and asks nothing new of anyone. A
+/// platform the run did not call (skipped, busy) is left as it was.
 pub fn events(told: &Told, results: &[PlatformResult]) -> Vec<Event> {
     results
         .iter()
         .filter(|r| {
             let was = told.get(&r.platform).map(String::as_str);
             if stopped(&r.state) {
-                was != Some(r.state.as_str()) && !(r.state == "held" && was == Some("timeout"))
+                was != Some(r.state.as_str())
+                    && !(r.state == "held" && was == Some("timeout"))
+                    && !(r.state == "failed" && was.is_some())
             } else {
                 r.state == "ok" && was.is_some()
             }
@@ -133,6 +145,7 @@ pub fn events(told: &Told, results: &[PlatformResult]) -> Vec<Event> {
             state: r.state.clone(),
             since: None,
             detail: r.detail.clone().filter(|_| r.state != "ok"),
+            next_at: r.next_at.clone(),
         })
         .collect()
 }
@@ -155,22 +168,221 @@ pub(crate) fn label(state: &str) -> &str {
     }
 }
 
-/// The alert's text: the run's hour, then a line for each platform, with
-/// the hour a stop began when that was an earlier run.
-pub fn message(hour: &str, events: &[Event]) -> String {
-    let mut text = format!("creator-portal, scheduled snapshot of {hour}:");
-    for e in events {
-        text.push_str(&format!("\n{}: {}", e.platform, label(&e.state)));
-        if let Some(since) = e.since.as_deref().filter(|s| *s != hour) {
-            text.push_str(&format!(" since {since}"));
-        }
-        if let Some(d) = &e.detail {
-            let clipped: String = d.chars().take(DETAIL_CHARS).collect();
-            let more = if clipped.len() < d.len() { "…" } else { "" };
-            text.push_str(&format!(" ({clipped}{more})"));
+/// What the words for an event need beside it.
+#[derive(Debug, Clone, Default)]
+struct Facts {
+    /// The tool the platform is read through, by its own name.
+    tool: String,
+    last_ok: Option<Timestamp>,
+    next: Option<Timestamp>,
+}
+
+/// What the store and the settings say about an event of the run of `hour`.
+fn facts(cfg: &Config, store: &Store, hour: &str, e: &Event) -> Facts {
+    let time = |t: Option<String>| t.and_then(|t| t.parse::<Timestamp>().ok());
+    // The minute the scheduled snapshot runs at.
+    let run = |h: Option<String>| {
+        time(h).map(|t| t + SignedDuration::from_mins(i64::from(crate::schedule::SNAPSHOT.minute)))
+    };
+    let hourly = || crate::snapshot::later(hour, 1);
+    match e.platform.as_str() {
+        "website" => Facts {
+            last_ok: time(crate::website::last(&store.dir).last_ok),
+            next: run(hourly()),
+            ..Facts::default()
+        },
+        "affiliate" => Facts {
+            tool: tool_name(crate::affiliate::program(cfg)),
+            last_ok: time(crate::affiliate::last(&store.dir).last_ok),
+            next: None,
+        },
+        name => {
+            let p = cfg.listed().into_iter().find(|p| p.name == name);
+            let due = p.as_ref().and_then(|p| {
+                let last = store.last_call_hour(name).ok().flatten()?;
+                crate::snapshot::later(&last, cfg.every(p))
+            });
+            Facts {
+                tool: p.map(|p| tool_name(&p.program)).unwrap_or_default(),
+                last_ok: time(store.last_ok(name).ok().flatten()),
+                // Hours compare as text: never earlier than the next run.
+                next: run(e.next_at.clone().or_else(|| due.max(hourly()))),
+            }
         }
     }
-    text
+}
+
+fn tool_name(program: &str) -> String {
+    Path::new(program)
+        .file_stem()
+        .map_or_else(|| program.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The events in words, one notice for the platforms that stopped the same
+/// way through the same tool, and one for all that read again.
+fn notices(events: &[(Event, Facts)], now: &Zoned) -> Vec<Notice> {
+    let mut groups: Vec<Vec<&(Event, Facts)>> = Vec::new();
+    for e in events {
+        let same = |g: &&mut Vec<&(Event, Facts)>| {
+            let first = g[0];
+            first.0.state == e.0.state
+                && extra_of(&first.0.platform).is_none()
+                && extra_of(&e.0.platform).is_none()
+                && (e.0.state == "ok" || (!e.1.tool.is_empty() && first.1.tool == e.1.tool))
+        };
+        match groups.iter_mut().find(same) {
+            Some(g) => g.push(e),
+            None => groups.push(vec![e]),
+        }
+    }
+    groups.iter().map(|g| stop_words(g, now)).collect()
+}
+
+/// The platform whose reads beyond its posts an event is about.
+fn extra_of(platform: &str) -> Option<&str> {
+    platform.strip_suffix(crate::extra::SUFFIX)
+}
+
+/// One group in words: its events share a state and a tool.
+fn stop_words(group: &[&(Event, Facts)], now: &Zoned) -> Notice {
+    let (first, f) = group[0];
+    let who = names(
+        &group
+            .iter()
+            .map(|(e, _)| display_name(&e.platform))
+            .collect::<Vec<_>>(),
+    );
+    let many = group.len() > 1;
+    if first.state == "ok" {
+        if let Some(name) = extra_of(&first.platform) {
+            let name = display_name(name);
+            return Notice::over(format!("{name} answers all of the portal's reads again"));
+        }
+        let verb = if many || first.platform == "website" {
+            "are"
+        } else {
+            "is"
+        };
+        return Notice::over(format!("{who} {verb} updating again"));
+    }
+    let next = group.iter().filter_map(|(_, f)| f.next).min();
+    let again = match next {
+        Some(t) => format!("the portal tries again {}", when(t, now)),
+        None => "the portal tries again at its next read".into(),
+    };
+    let last = group.iter().filter_map(|(_, f)| f.last_ok).min();
+    let as_of = last.map_or("as they were".to_string(), |t| {
+        format!("as they were {}", when(t, now))
+    });
+    let follows = "A message follows when it works.";
+    if let Some(name) = extra_of(&first.platform) {
+        let name = display_name(name);
+        return Notice::problem(
+            format!("{name} refused some reads"),
+            format!("{name}'s posts and counts still update. Its level, contest, followers, comments and messages in the portal stay as last read."),
+            format!("{again}. {follows} Nothing to do unless this lasts a day."),
+        );
+    }
+    match first.platform.as_str() {
+        "website" => return website_words(&first.state, &as_of, &again),
+        "affiliate" => return affiliate_words(&first.state, &f.tool, &as_of),
+        _ => {}
+    }
+    let tool = &f.tool;
+    let its = if many { "Their" } else { "Its" };
+    let stay = format!("{its} posts, views and followers in the portal stay {as_of}.");
+    // Reads the platforms now, and lifts what holds them once they answer.
+    let read: String = group
+        .iter()
+        .map(|(e, _)| format!(" --platform {}", e.platform))
+        .collect();
+    let read = format!("`creator-portal snapshot{read}`");
+    let stopped = format!("{who} stopped updating");
+    let (why, next) = match first.state.as_str() {
+        // Only Meta's blocks are told apart (`platforms::app_blocked`).
+        "blocked" => (
+            "Meta has blocked the app the portal reads through.".to_string(),
+            format!("{again}. Open developers.facebook.com/apps and confirm anything Meta asks for. {follows}"),
+        ),
+        "signin" => (
+            "The sign-in has ended.".into(),
+            format!("sign in to {who} again on the Mac. After that, {again}."),
+        ),
+        "held" => (
+            format!("The Mac has to allow `{tool}` to use its saved sign-in."),
+            format!("nothing is read until you run {read} on the Mac and choose Always Allow if it asks."),
+        ),
+        "timeout" => (
+            "The read got no answer. The Mac is most likely waiting on a permission question.".into(),
+            format!("nothing is read until you answer it: run {read} on the Mac and choose Always Allow if it asks."),
+        ),
+        "missing" => (
+            format!("`{tool}`, which the portal reads through, is no longer installed on the Mac."),
+            format!("install `{tool}` again. After that, {again}."),
+        ),
+        "unavailable" => (
+            format!("The portal could not use what `{tool}` answered."),
+            format!("{again}. If no message follows that it works, update `{tool}` on the Mac."),
+        ),
+        "profile" => (
+            format!("`{tool}` does not know which account to use."),
+            "the portal's Health card on the Mac says what to set.".into(),
+        ),
+        "account" => (
+            format!("`{tool}` is set to another account than the one the portal has stored, so nothing was saved."),
+            "the portal's Health card on the Mac says what to set.".into(),
+        ),
+        _ => (
+            "The last read failed.".into(),
+            format!("{again}. {follows} Nothing to do unless this lasts a day."),
+        ),
+    };
+    Notice::problem(stopped, format!("{why} {stay}"), next)
+}
+
+fn website_words(state: &str, as_of: &str, again: &str) -> Notice {
+    let (why, next) = match state {
+        "signin" => (
+            "The portal's Cloudflare token is missing or no longer accepted.",
+            "store a new Cloudflare token on the Mac, then run `creator-portal website read`."
+                .to_string(),
+        ),
+        "held" => (
+            "The Mac has to allow the portal to use its Cloudflare token.",
+            "run `creator-portal website read` on the Mac and choose Always Allow.".to_string(),
+        ),
+        _ => (
+            "The last read failed.",
+            format!(
+                "{again}. A message follows when it works. Nothing to do unless this lasts a day."
+            ),
+        ),
+    };
+    Notice::problem(
+        "Website visits stopped updating".into(),
+        format!("{why} The visits in the portal stay {as_of}."),
+        next,
+    )
+}
+
+fn affiliate_words(state: &str, tool: &str, as_of: &str) -> Notice {
+    let (why, next) = match state {
+        "missing" => (
+            format!("`{tool}`, which the portal reads through, is no longer installed on the Mac."),
+            format!("install `{tool}` again. The next daily read picks up from there."),
+        ),
+        _ => (
+            "Amazon changed the page the portal reads.".to_string(),
+            format!(
+                "`{tool}` needs an update. The daily read starts again once a new one is installed."
+            ),
+        ),
+    };
+    Notice::problem(
+        "Amazon Associates stopped updating".into(),
+        format!("{why} Clicks, orders and earnings in the portal stay {as_of}."),
+        next,
+    )
 }
 
 /// What a person allows by running `alert` interactively: the binary and
@@ -273,9 +485,6 @@ fn keep_told(store: &Store, k: &Kept) -> Result<(), CliError> {
     )
 }
 
-/// The most platforms one message gives a card; the text names them all.
-const MAX_CARDS: usize = 10;
-
 /// How a platform's name reads in a card's header.
 pub(crate) fn display_name(platform: &str) -> String {
     match platform {
@@ -285,17 +494,10 @@ pub(crate) fn display_name(platform: &str) -> String {
         "threads" => "Threads".into(),
         "tiktok" => "TikTok".into(),
         "youtube" => "YouTube".into(),
-        "website" => "The website".into(),
+        "website" => "Website visits".into(),
         "affiliate" => "Amazon Associates".into(),
         other => other.to_string(),
     }
-}
-
-/// Text from elsewhere, safe in Slack's mrkdwn.
-pub(crate) fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// An hour as Slack shows a date: in each reader's own time zone, with the
@@ -310,56 +512,7 @@ pub(crate) fn slack_date(hour: &str) -> String {
     }
 }
 
-pub(crate) fn header(text: &str) -> Value {
-    json!({"type": "header", "text": {"type": "plain_text", "text": text, "emoji": true}})
-}
-
-pub(crate) fn mrkdwn(text: String) -> Value {
-    json!({"type": "mrkdwn", "text": text})
-}
-
-/// The alert as Slack Block Kit: a card per platform, a header saying it
-/// stopped or reads again, its state and since when, and the tool's
-/// message; then the snapshot's hour.
-pub fn blocks(hour: &str, events: &[Event]) -> Value {
-    let mut out: Vec<Value> = Vec::new();
-    for (i, e) in events.iter().take(MAX_CARDS).enumerate() {
-        if i > 0 {
-            out.push(json!({"type": "divider"}));
-        }
-        let name = display_name(&e.platform);
-        if e.state == "ok" {
-            out.push(header(&format!("Creator portal: {name} reads again")));
-            continue;
-        }
-        out.push(header(&format!("Creator portal: {name} stopped")));
-        let since = e.since.as_deref().unwrap_or(hour);
-        out.push(json!({"type": "section", "fields": [
-            mrkdwn(format!("*State*\n{}", label(&e.state))),
-            mrkdwn(format!("*Since*\n{}", slack_date(since))),
-        ]}));
-        if let Some(d) = &e.detail {
-            let clipped: String = d.chars().take(DETAIL_CHARS).collect();
-            let more = if clipped.len() < d.len() { "…" } else { "" };
-            out.push(json!({"type": "section",
-                "text": mrkdwn(format!("*Tool's message*\n{}{more}", escape(&clipped)))}));
-        }
-    }
-    if events.len() > MAX_CARDS {
-        let rest: Vec<String> = events[MAX_CARDS..]
-            .iter()
-            .map(|e| format!("{} ({})", display_name(&e.platform), label(&e.state)))
-            .collect();
-        out.push(json!({"type": "section",
-            "text": mrkdwn(format!("*Also*\n{}", escape(&rest.join(", "))))}));
-    }
-    out.push(json!({"type": "context", "elements": [
-        mrkdwn(format!("Scheduled snapshot of {}", slack_date(hour))),
-    ]}));
-    Value::Array(out)
-}
-
-/// The card `creator-portal alert` sends.
+/// The card `creator-portal alert <text>` sends.
 fn test_blocks(text: &str) -> Value {
     json!([
         header("Creator portal: alerts reach this channel"),
@@ -487,13 +640,18 @@ pub fn after_run(
     for e in news.iter_mut().filter(|e| e.state != "ok") {
         e.since = store.stopped_since(&e.platform, &e.state).ok().flatten();
     }
+    let told_now: Vec<(Event, Facts)> = news
+        .iter()
+        .map(|e| (e.clone(), facts(cfg, store, hour, e)))
+        .collect();
+    let words = notices(&told_now, &Zoned::now());
     let mut notes: Vec<String> = unreadable.into_iter().collect();
     let sent = match unattended(cfg, store) {
         Ok(Some(path)) => match call(
             &path,
             &cfg.alert_command[1..],
-            &message(hour, &news),
-            cfg.alert_blocks.then(|| blocks(hour, &news)).as_ref(),
+            &notice::text(&words),
+            cfg.alert_blocks.then(|| notice::blocks(&words)).as_ref(),
             &store.dir,
         ) {
             Ok(skipped) => {
@@ -585,7 +743,56 @@ pub(crate) fn send_unattended(
     }
 }
 
-/// `creator-portal alert`, interactively: send `text` now, and once it
+/// The flags of a family tool that say which key it reads.
+const KEY_FLAGS: [&str; 2] = ["--profile", "--backend"];
+const KEY_SWITCHES: [&str; 2] = ["--as-user", "--as-bot"];
+
+/// Those of `lead`'s arguments that say which key the tool reads.
+fn key_args(lead: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = lead.iter();
+    while let Some(a) = it.next() {
+        if KEY_FLAGS.contains(&a.as_str()) {
+            out.push(a.clone());
+            out.extend(it.next().cloned());
+        } else if KEY_SWITCHES.contains(&a.as_str())
+            || KEY_FLAGS.iter().any(|f| a.starts_with(&format!("{f}=")))
+        {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
+/// `creator-portal alert`, interactively: have the alert tool read its key
+/// (`auth key`, which may ask, and posts nothing), and once this build may
+/// read it without asking, let scheduled runs call this command.
+pub fn allow(cfg: &Config, store: &Store) -> Result<PathBuf, CliError> {
+    let Some((program, lead)) = cfg.alert_command.split_first() else {
+        return Err(not_set(BINARY_KEY));
+    };
+    let path = runner::resolve(program)
+        .ok_or_else(|| CliError::NotFound(format!("{program} is not installed")))?;
+    let hash = runner::cdhash(&path);
+    crate::snapshot::key_reads_for_good(&path, &key_args(lead), hash.as_deref()).map_err(
+        |why| {
+            CliError::Other(format!("{program} is not allowed: {why}")).with_remedy(
+                "choose Always Allow when the keychain asks; for a tool with no `auth key`, `creator-portal alert \"<text>\"` allows it by sending that text",
+            )
+        },
+    )?;
+    store.accept_binary(BINARY_KEY, &approved_as(&path, lead), hash.as_deref())?;
+    Ok(path)
+}
+
+fn not_set(key: &str) -> CliError {
+    CliError::Usage(format!(
+        "no {key}: `creator-portal config set {key} <program>,<argument>,…` \
+         (the message is added as the last argument)"
+    ))
+}
+
+/// `creator-portal alert <text>`, interactively: send `text` now, and once it
 /// has gone, let scheduled runs call this command. Returns the program,
 /// and a note when the card was left out.
 pub fn send_now(
@@ -609,10 +816,7 @@ pub(crate) fn send_and_allow(
     blocks: Option<&Value>,
 ) -> Result<(PathBuf, Option<String>), CliError> {
     let Some((program, lead)) = cmd.split_first() else {
-        return Err(CliError::Usage(format!(
-            "no {key}: `creator-portal config set {key} <program>,<argument>,…` \
-             (the message is added as the last argument)"
-        )));
+        return Err(not_set(key));
     };
     let path = runner::resolve(program)
         .ok_or_else(|| CliError::NotFound(format!("{program} is not installed")))?;
@@ -695,91 +899,183 @@ mod tests {
         assert_eq!(got[1].detail, None, "reading again needs no detail");
     }
 
+    const NOW: &str = "2001-03-10T15:07:30-05:00[America/New_York]";
+
+    fn event(platform: &str, state: &str, tool: &str) -> (Event, Facts) {
+        let at = |t: &str| Some(t.parse::<Timestamp>().unwrap());
+        (
+            Event {
+                platform: platform.into(),
+                state: state.into(),
+                since: None,
+                detail: Some("exit 3: answered 400 (code 200, subcode 5)".into()),
+                next_at: None,
+            },
+            Facts {
+                tool: tool.into(),
+                last_ok: at("2001-03-10T14:07:00Z"),
+                next: at("2001-03-11T02:07:00Z"),
+            },
+        )
+    }
+
+    fn said(events: &[(Event, Facts)]) -> Vec<Notice> {
+        notices(events, &NOW.parse().unwrap())
+    }
+
     #[test]
-    fn a_card_per_platform_with_its_state_since_when_and_the_tool_s_words() {
-        let hour = "2026-01-01T00:00:00Z";
-        let secs = |h: &str| h.parse::<jiff::Timestamp>().unwrap().as_second();
-        let b = blocks(
-            hour,
-            &[
-                Event {
-                    platform: "instagram".into(),
-                    state: "blocked".into(),
-                    since: Some("2025-12-31T21:00:00Z".into()),
-                    detail: Some("code <200> & more".into()),
-                },
-                Event {
-                    platform: "tiktok".into(),
-                    state: "ok".into(),
-                    since: None,
+    fn platforms_stopped_by_one_cause_are_one_notice_in_plain_words() {
+        let n = said(&[
+            event("instagram", "blocked", "meta"),
+            event("youtube", "failed", "youtube"),
+            event("facebook", "blocked", "meta"),
+            event("tiktok", "ok", "tiktok"),
+            event("threads", "blocked", "meta"),
+            event("website", "ok", ""),
+        ]);
+        assert_eq!(n.len(), 3);
+        assert_eq!(
+            notice::text(&n[..1]),
+            "Creator portal: Instagram, Facebook and Threads stopped updating.\n\
+             Meta has blocked the app the portal reads through. Their posts, views and followers in the portal stay as they were today at 9:07 AM.\n\
+             Next: the portal tries again today at 9:07 PM. Open developers.facebook.com/apps and confirm anything Meta asks for. A message follows when it works."
+        );
+        assert_eq!(n[1].title, "YouTube stopped updating");
+        assert_eq!(
+            notice::text(&n[2..]),
+            "Creator portal: TikTok and Website visits are updating again."
+        );
+        let n = said(&[
+            event("website", "ok", ""),
+            event("divoom extra reads", "ok", ""),
+        ]);
+        assert_eq!(n[0].title, "Website visits are updating again");
+        assert_eq!(n[1].title, "Divoom answers all of the portal's reads again");
+    }
+
+    #[test]
+    fn every_stop_says_what_it_affects_and_what_happens_next_without_the_tool_s_words() {
+        for state in [
+            "held",
+            "signin",
+            "blocked",
+            "missing",
+            "unavailable",
+            "timeout",
+            "failed",
+            "profile",
+            "account",
+        ] {
+            assert!(stopped(state));
+            for name in ["threads", "website", "affiliate", "divoom extra reads"] {
+                let n = said(&[event(name, state, "meta")]);
+                assert!(!n[0].affects.is_empty() && !n[0].next.is_empty());
+                let t = notice::text(&n);
+                for raw in ["exit", "code", "400", "social/v1", "T14:07", "extra reads"] {
+                    assert!(!t.contains(raw), "{name} {state} has {raw}: {t}");
+                }
+            }
+        }
+        let n = said(&[
+            event("instagram", "held", "meta"),
+            event("threads", "held", "meta"),
+        ]);
+        assert!(n[0]
+            .next
+            .contains("`creator-portal snapshot --platform instagram --platform threads`"));
+    }
+
+    #[test]
+    fn the_facts_come_from_the_store_and_the_pace() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(d.path()).unwrap();
+        let cfg = Config::default();
+        let hour = "2001-03-10T20:00:00Z";
+        let run = |hour: &str, state: &str| {
+            store
+                .record_run(&crate::store::RunRecord {
+                    platform: "threads".into(),
+                    hour: hour.into(),
+                    started_at: hour.into(),
+                    finished_at: hour.replace(":00:00Z", ":07:40Z"),
+                    state: state.into(),
                     detail: None,
-                },
-            ],
-        );
-        let types: Vec<&str> = b
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|x| x["type"].as_str().unwrap())
-            .collect();
+                    cli_version: None,
+                    mode: None,
+                    posts: None,
+                    scheduled: true,
+                })
+                .unwrap()
+        };
+        run("2001-03-10T14:00:00Z", "ok");
+        run(hour, "blocked");
+        let (e, _) = event("threads", "blocked", "");
+        let f = facts(&cfg, &store, hour, &e);
+        let said = |t: Option<Timestamp>| t.unwrap().to_string();
+        assert_eq!(f.tool, "meta");
+        assert_eq!(said(f.last_ok), "2001-03-10T14:07:40Z");
         assert_eq!(
-            types,
-            ["header", "section", "section", "divider", "header", "context"]
+            said(f.next),
+            "2001-03-11T02:07:00Z",
+            "six hours on, at minute 7"
         );
-        assert_eq!(b[0]["text"]["text"], "Creator portal: Instagram stopped");
-        assert_eq!(b[1]["fields"][0]["text"], "*State*\nApp blocked");
+        // A platform never called is due at the next run; a time the result
+        // gave itself stands.
+        let (mut e, _) = event("youtube", "missing", "");
         assert_eq!(
-            b[1]["fields"][1]["text"],
-            format!(
-                "*Since*\n<!date^{}^{{date_short_pretty}} at {{time}}|2025-12-31T21:00:00Z>",
-                // Three hours before the hour.
-                secs(hour) - 3 * 3600
-            )
+            said(facts(&cfg, &store, hour, &e).next),
+            "2001-03-10T21:07:00Z"
         );
+        e.next_at = Some("2001-03-11T00:00:00Z".into());
         assert_eq!(
-            b[2]["text"]["text"],
-            "*Tool's message*\ncode &lt;200&gt; &amp; more"
-        );
-        assert_eq!(b[4]["text"]["text"], "Creator portal: TikTok reads again");
-        assert_eq!(
-            b[5]["elements"][0]["text"],
-            format!(
-                "Scheduled snapshot of <!date^{}^{{date_short_pretty}} at {{time}}|{hour}>",
-                secs(hour)
-            )
+            said(facts(&cfg, &store, hour, &e).next),
+            "2001-03-11T00:07:00Z"
         );
     }
 
     #[test]
-    fn untrusted_words_are_clipped_and_escaped_and_an_hour_that_does_not_parse_stays_text() {
-        let long = "é<".repeat(DETAIL_CHARS);
-        let b = blocks(
-            "2026-01-01T00:00:00Z",
-            &[Event {
-                platform: "youtube".into(),
-                state: "failed".into(),
-                since: Some("not an hour <x>".into()),
-                detail: Some(long.clone()),
-            }],
-        );
-        let since = b[1]["fields"][1]["text"].as_str().unwrap();
-        assert_eq!(since, "*Since*\nnot an hour &lt;x&gt;");
-        let words = b[2]["text"]["text"].as_str().unwrap();
-        let first: String = long.chars().take(DETAIL_CHARS).collect();
-        assert_eq!(words, format!("*Tool's message*\n{}…", escape(&first)));
-        let short = blocks(
-            "2026-01-01T00:00:00Z",
-            &[Event {
-                platform: "youtube".into(),
-                state: "failed".into(),
-                since: None,
-                detail: Some("é".repeat(DETAIL_CHARS)),
-            }],
-        );
-        assert!(
-            !short[2]["text"]["text"].as_str().unwrap().ends_with('…'),
-            "exactly the limit is not clipped"
-        );
+    fn a_plain_failure_after_a_told_stop_is_no_news() {
+        let told: Told = [("threads".to_string(), "blocked".to_string())].into();
+        assert!(events(&told, &[result("threads", "failed", None)]).is_empty());
+        assert_eq!(events(&told, &[result("threads", "signin", None)]).len(), 1);
+        assert_eq!(events(&told, &[result("threads", "ok", None)]).len(), 1);
+    }
+
+    #[test]
+    fn allowing_the_tool_has_it_read_its_key_and_posts_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let grant = |g: &str| {
+            script(
+                d.path(),
+                &format!(
+                    r#"echo "$*" >> "$0.calls"
+[ "$1 $2" = "auth key" ] || exit 2
+echo '{{"schema":"auth-key/v1","read":true,"outcome":"read","grant":"{g}"}}'"#
+                ),
+            )
+        };
+        let tool = grant("once");
+        let mut cfg = Config::default();
+        assert_eq!(allow(&cfg, &store).unwrap_err().exit_code(), 2);
+        cfg.set(
+            "alert_command",
+            &format!("{},--profile,studio,messages,send,alerts", tool.display()),
+        )
+        .unwrap();
+        let e = allow(&cfg, &store).unwrap_err().to_string();
+        assert!(e.contains("grant once"), "{e}");
+        assert!(unattended(&cfg, &store).is_err(), "not allowed for good");
+        grant("always");
+        allow(&cfg, &store).unwrap();
+        assert!(unattended(&cfg, &store).unwrap().is_some());
+        let calls = std::fs::read_to_string(format!("{}.calls", tool.display())).unwrap();
+        assert_eq!(calls, "auth key --json --profile studio\n".repeat(2));
+
+        // A tool with no `auth key` is allowed by sending a text.
+        script(d.path(), "exit 2");
+        let e = allow(&cfg, &store).unwrap_err().to_string();
+        assert!(e.contains("creator-portal alert \"<text>\""), "{e}");
     }
 
     fn script(dir: &Path, body: &str) -> PathBuf {
@@ -833,75 +1129,5 @@ mod tests {
         assert!(!old.exists());
         assert!(fresh.exists(), "a call may be using it");
         assert!(other.exists(), "only staged cards");
-    }
-
-    #[test]
-    fn many_platforms_beyond_the_cards_are_named_together() {
-        let many: Vec<Event> = (0..MAX_CARDS + 2)
-            .map(|i| Event {
-                platform: format!("example{i}"),
-                state: "failed".into(),
-                since: None,
-                detail: None,
-            })
-            .collect();
-        let b = blocks("2026-01-01T00:00:00Z", &many);
-        let b = b.as_array().unwrap();
-        assert!(b.len() <= 50, "Slack takes at most 50 blocks: {}", b.len());
-        assert_eq!(
-            b[b.len() - 2]["text"]["text"],
-            format!(
-                "*Also*\nexample{} (Failed), example{} (Failed)",
-                MAX_CARDS,
-                MAX_CARDS + 1
-            )
-        );
-    }
-
-    #[test]
-    fn the_message_names_each_platform_in_the_pages_words_and_when_a_stop_began() {
-        let event =
-            |platform: &str, state: &str, since: Option<&str>, detail: Option<String>| Event {
-                platform: platform.into(),
-                state: state.into(),
-                since: since.map(String::from),
-                detail,
-            };
-        let hour = "2026-01-01T00:00:00Z";
-        let text = message(
-            hour,
-            &[
-                event(
-                    "instagram",
-                    "blocked",
-                    Some(hour),
-                    Some("the app is blocked".into()),
-                ),
-                event(
-                    "youtube",
-                    "failed",
-                    None,
-                    Some("x".repeat(DETAIL_CHARS + 50)),
-                ),
-                event(
-                    "threads",
-                    "signin",
-                    Some("2025-12-31T21:00:00Z"),
-                    Some("signed out".into()),
-                ),
-                event("tiktok", "ok", None, None),
-            ],
-        );
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            lines,
-            [
-                "creator-portal, scheduled snapshot of 2026-01-01T00:00:00Z:",
-                "instagram: App blocked (the app is blocked)",
-                &format!("youtube: Failed ({}…)", "x".repeat(DETAIL_CHARS)),
-                "threads: Sign-in needs renewing since 2025-12-31T21:00:00Z (signed out)",
-                "tiktok: reads again",
-            ]
-        );
     }
 }

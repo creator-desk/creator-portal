@@ -264,8 +264,8 @@ SQLite database it fills once an hour, and nothing else:
   - a thread that could not be read goes after the others, and after two
     failures is left for a day, with a warning on the run, unless its count
     changes or you read it yourself;
-  - the alert command is told once, as `divoom extra reads`, and once more
-    when they work again;
+  - the alert command is told once ("Divoom refused some reads"), and once
+    more when they work again;
   - `extra/divoom.json` keeps two weeks of hours with the calls made and the
     least number of requests they came to; `creator-portal status` prints
     the last 24 hours. A run makes 5 requests; `phone_people` adds
@@ -331,21 +331,33 @@ argument. For Slack through `slck`, that is
 
 For Slack cards, add `--blocks-stdin,--no-unfurl` to that command and
 `creator-portal config set alert_blocks on`. The portal then also gives
-the command the alert as Block Kit JSON on its standard input. Each
-platform gets a card: a header saying it stopped or reads again, its state
-and since when, and the tool's message. A context line gives the
-snapshot's hour, and Slack shows both times in each reader's own time
-zone. The text stays the notification's fallback, and goes alone if the
-card cannot be written to the data directory.
+the command the alert as Block Kit JSON on its standard input: for each
+problem a header, what it affects, and what happens next. The text stays
+the notification's fallback, and goes alone if the card cannot be written
+to the data directory.
 
-- One message per scheduled run that has news, naming each platform in
-  the words the portal's pages use (App blocked, Sign-in needs renewing,
-  Held for you, Failed and so on) with the tool's own message, and the
-  hour a stop began when that was an earlier run.
+The channel is for problems only. Nothing is sent for a count, for a
+warning or for a stop that is still the same, and setting the alerts up
+sends no test. Each message is written for a person on a phone:
+
+> Creator portal: Instagram, Facebook and Threads stopped updating.
+> Meta has blocked the app the portal reads through. Their posts, views
+> and followers in the portal stay as they were today at 9:07 AM.
+> Next: the portal tries again today at 9:07 PM. Open
+> developers.facebook.com/apps and confirm anything Meta asks for. A
+> message follows when it works.
+
+- It says what is wrong, what that affects and what happens next, with
+  times in this computer's time zone. The tool's own message, its error
+  codes and the state's name are left to the Health card.
+- One message per scheduled run that has news. Platforms that stopped the
+  same way through the same tool share one notice, and those that read
+  again share one line ("TikTok is updating again").
 - News is worked out against what the alerts last told. A platform is
   news when it stops in a state not yet told, and when it reads again
   after a stop that was told. It stays quiet while the platform stays
-  stopped. A hold that follows a told timeout is part of the timeout.
+  stopped. A hold that follows a told timeout is part of the timeout, and a
+  plain failure after any told stop is the same stop.
 - What was told moves on only once a message has gone. So a stop a run
   could not send, or one recorded by a run that ended before sending, is
   news again for the next scheduled run, and nothing is told twice. A run
@@ -355,9 +367,13 @@ card cannot be written to the data directory.
 - An interactive run sends nothing, since you see its results.
 - The alert tool is called like a platform's tool. A scheduled run calls
   only the command, binary and arguments alike, that has run here in an
-  interactive run. Run `creator-portal alert`, which sends a test, after setting
+  interactive run. Run `creator-portal alert` after setting
   `alert_command`, after changing any of it, and after the tool is
-  rebuilt. One that runs out of time (30 seconds) is not called unattended
+  rebuilt. It has the tool read its key (`auth key --json`, with the
+  command's own `--profile`), where the keychain may ask once: choose
+  Always Allow. It posts nothing. For a tool with no `auth key`, or to see a
+  message arrive in a new channel, `creator-portal alert "<text>"` posts
+  that text and allows the command. One that runs out of time (30 seconds) is not called unattended
   again until it has run interactively once more.
 - An alert that fails does not fail the run, and is in its output (`alert`
   in `--json`, a warning otherwise). `creator-portal status` says whether
@@ -378,6 +394,8 @@ the same.
   named with `config set health_jobs`, each as `label=every[@heartbeat
   file]`, `every` as `3m`, `1h` or `always`:
   `creator-portal config set health_jobs "com.example.poster=3m@~/poster/state.json, com.example.daemon=always"`.
+  One whose heartbeat is the `scheduler_state` or `watcher_state` file is
+  shown as "Posting scheduler" or "Community watcher".
   A job on a schedule is overdue once twice its interval has passed
   since its last run, and stuck when a run has lasted twice its interval
   and at least an hour (launchd starts no other while it lives). Its last run is the heartbeat file's change time,
@@ -426,10 +444,12 @@ the same.
   tell each job that turns red, and each stop no other alert tells (the
   scheduler and the watcher send their own, and the snapshot its
   platforms'): an Amazon sign-in, the scheduler's own Slack pause, a
-  followers command that may not run, and the post limit (a warning once,
-  as "nears a stop"). An alert command that may not run is told by
+  followers command that may not run, and a platform at the post limit. A
+  warning is only shown on the card. The messages are worded like the
+  platforms' ([Alerts](#alerts)). An alert command that may not run is told by
   nothing, since it is the alert that stopped; the card says so.
-  Each incident is told once and once more when it ends, on the same
+  Each incident is told once and once more when it ends (a stop that only
+  changed into another is not told as ended), on the same
   rules as the platforms' alerts (`health-told.json`). A check that could
   not see everything (launchd did not answer, a state file did not read)
   ends nothing, and is never shown as healthy: its line says "Could not
@@ -831,7 +851,7 @@ any later ledger or calendar entry for the post outranks it.
 | `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |
-| `alert [text]` | Send a message through `alert_command` now, and let scheduled runs run that exact command (this build of the program, with these arguments); run it again after changing any argument |
+| `alert [text]` | Let scheduled runs send their alerts through `alert_command`: this build of the program, with these arguments. The program reads its key, which may ask, and nothing is posted. With a text, that text is posted instead. Run it again after changing any argument or updating the program |
 | `followers [--send]` | Each platform's followers and their change over 1 and 7 days. `--send` sends the card through `followers_command` now and lets scheduled runs run that exact command |
 | `config show \| path \| set`, `ledger list \| add \| remove` | Settings |
 | `info`, `completions <shell>` | Family conventions |

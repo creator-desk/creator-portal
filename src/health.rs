@@ -19,14 +19,14 @@
 //! when a job turns overdue or down, or a stop appears that no other alert
 //! tells (the scheduler and the watcher send their own stops, and the
 //! snapshot its platforms'), once per incident, and once more when it
-//! clears. Each run checks the others, so either hourly job notices the
+//! clears. A warning is no problem yet, so it is only shown. Each run checks the others, so either hourly job notices the
 //! other one stopping.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{Timestamp, Zoned};
 use pk_cli_core::CliError;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ use serde_json::{json, Value};
 
 use crate::config::{self, Config};
 use crate::kept;
+use crate::notice::{self, when, Notice};
 use crate::runner::{self, FileLock, Raw};
 use crate::store::{self, Store};
 
@@ -75,17 +76,17 @@ pub fn jobs(cfg: &Config, data: &Path) -> Vec<Job> {
     let own = [
         (
             crate::schedule::SNAPSHOT.label,
-            "Portal snapshot",
+            SNAPSHOT,
             Some(60),
             Some("snapshot.log"),
         ),
         (
             crate::schedule::PUBLISH.label,
-            "Phone copy upload",
+            UPLOAD,
             Some(60),
             Some("publish.log"),
         ),
-        (crate::schedule::SERVE_LABEL, "Portal server", None, None),
+        (crate::schedule::SERVE_LABEL, SERVER, None, None),
     ];
     let mut out: Vec<Job> = own
         .into_iter()
@@ -98,7 +99,33 @@ pub fn jobs(cfg: &Config, data: &Path) -> Vec<Job> {
         })
         .collect();
     with_configured(&mut out, &cfg.health_jobs);
+    name_by_state(cfg, &mut out);
     out
+}
+
+/// The names of the jobs whose messages say what they are for.
+const SNAPSHOT: &str = "Portal snapshot";
+const UPLOAD: &str = "Phone copy upload";
+const SERVER: &str = "Portal server";
+const SCHEDULER: &str = "Posting scheduler";
+const WATCHER: &str = "Community watcher";
+
+/// A job whose heartbeat is the scheduler's or the watcher's own state file
+/// is that tool, whatever its label.
+fn name_by_state(cfg: &Config, jobs: &mut [Job]) {
+    for (state, name) in [
+        (&cfg.scheduler_state, SCHEDULER),
+        (&cfg.watcher_state, WATCHER),
+    ] {
+        let Some(file) = config::path(state) else {
+            continue;
+        };
+        for j in jobs.iter_mut() {
+            if j.heartbeat.as_ref() == Some(&file) {
+                j.name = name.into();
+            }
+        }
+    }
 }
 
 fn with_configured(out: &mut Vec<Job>, configured: &[config::HealthJob]) {
@@ -799,9 +826,12 @@ struct Told {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
     pub key: String,
+    /// What is wrong or over, in a line.
     pub text: String,
     /// It was told before and has ended.
     pub cleared: bool,
+    #[serde(skip)]
+    pub notice: Notice,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -812,102 +842,187 @@ pub struct Sent {
     pub error: Option<String>,
 }
 
-/// The incidents these alerts tell, by key: each red job, and each stop no
-/// other alert tells.
-pub fn incidents(h: &Health) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for j in h.jobs.iter().filter(|j| j.bad) {
-        out.insert(
-            format!("job:{}", j.label),
-            format!(
-                "{} ({}) is {}: {}",
-                j.name,
-                j.label,
-                state_words(&j.state),
-                j.detail
-            ),
-        );
-    }
-    for s in h
+/// The incidents these alerts tell, by key and in words: each red job, and
+/// each stop no other alert tells. Not the warnings: nothing is wrong yet.
+pub fn incidents(h: &Health, now: &Zoned) -> BTreeMap<String, Notice> {
+    let jobs = h
+        .jobs
+        .iter()
+        .filter(|j| j.bad)
+        .map(|j| (format!("job:{}", j.label), job_words(j, now)));
+    let stops = h
         .stops
         .iter()
-        .chain(&h.warnings)
         .filter(|s| s.told_by.is_none() && !s.untold)
-    {
-        let remedy = s
-            .remedy
-            .as_ref()
-            .map(|r| format!(". Run by hand: `{r}`"))
-            .unwrap_or_default();
-        let verb = if s.warning { "nears a stop" } else { "stopped" };
-        out.insert(
-            s.key.clone(),
-            format!("{} {verb}: {}{remedy}", s.what, s.why),
-        );
+        .map(|s| (s.key.clone(), stop_words(s)));
+    jobs.chain(stops).collect()
+}
+
+/// What stands still while a job does not run.
+fn job_effect(name: &str) -> &'static str {
+    match name {
+        SNAPSHOT => "No platform is being read, so the numbers in the portal stand still.",
+        UPLOAD => "The portal on your phone stays as it was last uploaded.",
+        SERVER => "The portal does not open on the Mac.",
+        SCHEDULER => "Scheduled posts may not go out.",
+        WATCHER => "New comments and followers may go unanswered.",
+        _ => "What it does is not being done.",
     }
-    out
+}
+
+fn job_words(j: &JobHealth, now: &Zoned) -> Notice {
+    let time = |t: &Option<String>| {
+        t.as_deref()
+            .and_then(|t| t.parse::<Timestamp>().ok())
+            .map(|t| when(t, now))
+    };
+    let effect = job_effect(&j.name);
+    let restart = format!(
+        "restart the Mac, or run `launchctl kickstart -k gui/$(id -u)/{}` on it",
+        j.label
+    );
+    let alone = format!("the Mac starts it again by itself if it can, and a message follows when it runs. If none comes within the hour, {restart}.");
+    let (title, why, next) = match j.state.as_str() {
+        "stuck" => (
+            format!("{} is hanging", j.name),
+            time(&j.up_since).map(|t| format!("It started {t} and has not finished.")),
+            format!("it does not recover by itself: {restart}."),
+        ),
+        "unloaded" => (
+            format!("{} is switched off", j.name),
+            None,
+            format!("it stays off until it is loaded again: log out of the Mac and back in, or run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/{}.plist` on it.", j.label),
+        ),
+        _ => (
+            format!("{} stopped running", j.name),
+            match (time(&j.last_run), j.every_minutes) {
+                (Some(t), Some(m)) => Some(format!("It last ran {t} and should run {}.", every_words(m))),
+                _ => None,
+            },
+            alone,
+        ),
+    };
+    let affects = match why {
+        Some(w) => format!("{w} {effect}"),
+        None => effect.to_string(),
+    };
+    Notice::problem(title, affects, next)
+}
+
+fn stop_words(s: &Stop) -> Notice {
+    let run = |before: &str, after: &str| match &s.remedy {
+        Some(r) => format!("{before}run `{r}` on the Mac{after}."),
+        None => "the portal's Health card on the Mac says what it needs.".into(),
+    };
+    match subject(&s.key) {
+        "affiliate" => Notice::problem(
+            "Amazon asks you to sign in again".into(),
+            "Clicks, orders and earnings in the portal stand still until then.".into(),
+            run("", " and sign in. The next daily read picks up from there"),
+        ),
+        "scheduler:notify" => Notice::problem(
+            "The posting scheduler cannot send its alerts".into(),
+            "If a scheduled post fails, no message says so.".into(),
+            run("", ""),
+        ),
+        "followers_command" => Notice::problem(
+            "The daily followers message cannot be sent".into(),
+            "It stays away until the Mac may send it again.".into(),
+            match s.remedy {
+                Some(_) => run("", " and choose Always Allow if it asks"),
+                None => "install its program on the Mac again.".into(),
+            },
+        ),
+        k if k.starts_with("limit:") => Notice::problem(
+            format!("{} are more than the portal reads", s.what),
+            "The views and likes of the oldest ones stand still. New posts are not affected."
+                .into(),
+            match s.remedy {
+                Some(_) => run("to read more of them, ", ""),
+                None => "the portal already reads as many as it can, so this stays.".into(),
+            },
+        ),
+        _ => Notice::problem(
+            format!("{} stopped", s.what),
+            "It stays stopped until someone clears it.".into(),
+            run("", ""),
+        ),
+    }
+}
+
+/// What a stop's key is about, whichever way that is stopped.
+fn subject(key: &str) -> &str {
+    if key.starts_with("affiliate:") {
+        return "affiliate";
+    }
+    if let Some(setting) = key
+        .strip_prefix("approval:")
+        .or(key.strip_prefix("missing:"))
+    {
+        return setting;
+    }
+    match key.rsplit_once(':') {
+        Some((platform, _)) if key.starts_with("limit:") => platform,
+        _ => key,
+    }
+}
+
+/// Whether a told stop that is no incident now has only changed: its
+/// subject is stopped another way, which is told as that, here or by
+/// another alert. It is not over.
+fn unfinished(key: &str, h: &Health) -> bool {
+    h.stops
+        .iter()
+        .any(|s| s.key != key && subject(&s.key) == subject(key))
+}
+
+/// The end of an incident, in words.
+fn over(key: &str, h: &Health) -> Notice {
+    let title = match subject(key) {
+        "affiliate" => "Amazon Associates can be read again".into(),
+        "scheduler:notify" => "The posting scheduler can send its alerts again".into(),
+        "followers_command" => "The daily followers message can be sent again".into(),
+        k if k.starts_with("limit:") => {
+            let name = crate::alert::display_name(&k["limit:".len()..]);
+            format!("All of the {name} posts are read again")
+        }
+        k => match k.strip_prefix("job:") {
+            Some(label) => {
+                let job = h.jobs.iter().find(|j| j.label == label);
+                let name = job.map_or_else(|| name_of(label), |j| j.name.clone());
+                match job {
+                    Some(_) => format!("{name} is running again"),
+                    None => format!("{name} is no longer watched"),
+                }
+            }
+            None => format!("{k} works again"),
+        },
+    };
+    Notice::over(title)
 }
 
 /// The news against what was told: each incident not yet told, then each
 /// told that has ended.
-pub fn news(told: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> Vec<Event> {
+pub fn news(
+    told: &BTreeMap<String, String>,
+    now: &BTreeMap<String, Notice>,
+    h: &Health,
+) -> Vec<Event> {
+    let event = |key: &String, notice: Notice, cleared| Event {
+        key: key.clone(),
+        text: notice.title.clone(),
+        cleared,
+        notice,
+    };
     let new = now
         .iter()
         .filter(|(k, _)| !told.contains_key(*k))
-        .map(|(k, t)| Event {
-            key: k.clone(),
-            text: t.clone(),
-            cleared: false,
-        });
+        .map(|(k, n)| event(k, n.clone(), false));
     let ended = told
-        .iter()
-        .filter(|(k, _)| !now.contains_key(*k))
-        .map(|(k, t)| Event {
-            key: k.clone(),
-            text: t.clone(),
-            cleared: true,
-        });
+        .keys()
+        .filter(|k| !now.contains_key(*k))
+        .map(|k| event(k, over(k, h), true));
     new.chain(ended).collect()
-}
-
-pub fn message(events: &[Event]) -> String {
-    let mut lines = vec!["creator-portal health".to_string()];
-    for e in events {
-        if e.cleared {
-            lines.push(format!("cleared: {}", e.key_name()));
-        } else {
-            lines.push(e.text.clone());
-        }
-    }
-    lines.join("\n")
-}
-
-impl Event {
-    /// A cleared incident, named: the job's or the stop's own words up to
-    /// the first colon.
-    fn key_name(&self) -> String {
-        self.text
-            .split_once(": ")
-            .map_or(self.text.clone(), |(a, _)| a.to_string())
-    }
-}
-
-pub fn blocks(events: &[Event]) -> Value {
-    let mut out = vec![crate::alert::header("Background jobs")];
-    for e in events {
-        let t = crate::alert::escape(&if e.cleared {
-            format!("{} is fine again", e.key_name())
-        } else {
-            e.text.clone()
-        });
-        let mark = if e.cleared {
-            ":white_check_mark:"
-        } else {
-            ":warning:"
-        };
-        out.push(json!({"type": "section", "text": crate::alert::mrkdwn(format!("{mark} {t}"))}));
-    }
-    json!({ "blocks": out })
 }
 
 /// After a scheduled snapshot or upload: tell what is new, once. `None`
@@ -946,8 +1061,12 @@ fn tell(cfg: &Config, store: &Store, h: &Health) -> Option<Sent> {
     if told.command != cfg.alert_command {
         told.told.clear();
     }
-    let now = incidents(h);
-    let mut events = news(&told.told, &now);
+    let now = incidents(h, &Zoned::now());
+    let before = told.told.len();
+    told.told
+        .retain(|k, _| now.contains_key(k) || !unfinished(k, h));
+    let moved = told.told.len() != before;
+    let mut events = news(&told.told, &now, h);
     // A check that could not see everything ends nothing: an incident it
     // could not judge is still open as far as anyone knows.
     let unsure = !h.problems.is_empty();
@@ -960,18 +1079,20 @@ fn tell(cfg: &Config, store: &Store, h: &Health) -> Option<Sent> {
                     .any(|j| format!("job:{}", j.label) == e.key && j.state == "unknown"))
     });
     if events.is_empty() {
-        return fault.map(|f| Sent {
+        let kept = moved.then(|| keep(&path, &told).err()).flatten();
+        return fault.or(kept).map(|f| Sent {
             events,
             sent: false,
             error: Some(f),
         });
     }
+    let words: Vec<Notice> = events.iter().map(|e| e.notice.clone()).collect();
     let mut notes: Vec<String> = fault.into_iter().collect();
     let sent = match crate::alert::send_unattended(
         cfg,
         store,
-        &message(&events),
-        Some(&blocks(&events)),
+        &notice::text(&words),
+        Some(&notice::blocks(&words)),
     ) {
         Ok(Some(n)) => {
             notes.extend(n);
@@ -992,18 +1113,19 @@ fn tell(cfg: &Config, store: &Store, h: &Health) -> Option<Sent> {
             }
         }
         told.command = cfg.alert_command.clone();
-        let doc = json!({"schema": TOLD_SCHEMA, "command": told.command, "told": told.told});
-        if let Err(e) = kept::write(&path, &doc) {
-            notes.push(format!(
-                "what was told could not be kept, so it may be told again: {e}"
-            ));
-        }
+        notes.extend(keep(&path, &told).err());
     }
     Some(Sent {
         events,
         sent,
         error: (!notes.is_empty()).then(|| notes.join("; ")),
     })
+}
+
+fn keep(path: &Path, told: &Told) -> Result<(), String> {
+    let doc = json!({"schema": TOLD_SCHEMA, "command": told.command, "told": told.told});
+    kept::write(path, &doc)
+        .map_err(|e| format!("what was told could not be kept, so it may be told again: {e}"))
 }
 
 /// The phone copy: the line, and each thing that is not well, in words.
@@ -1265,11 +1387,11 @@ mod tests {
         assert_eq!(h.line, "All jobs running; 3 open stops");
 
         // Only the stop no other alert tells is an incident here.
-        let inc = incidents(&h);
+        let inc = incidents(&h, &zoned());
         assert_eq!(inc.keys().collect::<Vec<_>>(), ["scheduler:notify"]);
         assert_eq!(
-            inc["scheduler:notify"],
-            "notify stopped: Slack refused the token"
+            inc["scheduler:notify"].title,
+            "The posting scheduler cannot send its alerts"
         );
 
         std::fs::write(&sched, r#"{"stopped": {}}"#).unwrap();
@@ -1279,32 +1401,152 @@ mod tests {
         assert_eq!(h.line, "All jobs healthy");
     }
 
+    fn zoned() -> Zoned {
+        "2001-03-10T15:07:30-05:00[America/New_York]"
+            .parse()
+            .unwrap()
+    }
+
+    fn red(name: &str, state: &str, every: Option<u32>) -> JobHealth {
+        JobHealth {
+            label: "com.example.job".into(),
+            name: name.into(),
+            every_minutes: every,
+            state: state.into(),
+            bad: true,
+            last_run: every.map(|_| "2001-03-10T14:07:00Z".into()),
+            up_since: (state == "stuck").then(|| "2001-03-10T16:07:00Z".into()),
+            last_exit: Some(78),
+            detail: "EX_CONFIG".into(),
+        }
+    }
+
+    #[test]
+    fn a_job_that_stopped_is_told_in_plain_words() {
+        let said = |j: &JobHealth| notice::text(&[job_words(j, &zoned())]);
+        assert_eq!(
+            said(&red(SCHEDULER, "overdue", Some(3))),
+            "Creator portal: Posting scheduler stopped running.\n\
+             It last ran today at 9:07 AM and should run every 3 min. Scheduled posts may not go out.\n\
+             Next: the Mac starts it again by itself if it can, and a message follows when it runs. If none comes within the hour, restart the Mac, or run `launchctl kickstart -k gui/$(id -u)/com.example.job` on it."
+        );
+        assert!(said(&red(SNAPSHOT, "stuck", Some(60))).contains(
+            "It started today at 11:07 AM and has not finished. No platform is being read"
+        ));
+        assert!(
+            said(&red(SERVER, "down", None)).contains("\nThe portal does not open on the Mac.\n")
+        );
+        assert!(said(&red("example", "unloaded", None)).contains("launchctl bootstrap"));
+        for state in ["overdue", "stuck", "down", "unloaded"] {
+            let t = said(&red(UPLOAD, state, Some(60)));
+            assert!(!t.contains("78") && !t.contains("EX_CONFIG"), "{t}");
+        }
+    }
+
+    fn stop(key: &str, told_by: Option<&str>) -> Stop {
+        Stop {
+            key: key.into(),
+            source: "portal".into(),
+            what: "Divoom posts".into(),
+            why: "exit 3: code 400".into(),
+            remedy: Some("example fix".into()),
+            told_by: told_by.map(String::from),
+            untold: false,
+            warning: false,
+        }
+    }
+
+    fn health(jobs: Vec<JobHealth>, stops: Vec<Stop>) -> Health {
+        let d = temp();
+        let store = Store::open(d.path()).unwrap();
+        let cfg = Config {
+            platforms: Some(vec![]),
+            ..Config::default()
+        };
+        Health {
+            jobs,
+            stops,
+            ..check_with(&cfg, &store, &[], &Launchd::default(), Timestamp::now())
+        }
+    }
+
+    #[test]
+    fn each_stop_told_here_has_its_own_words_and_none_of_the_source_s() {
+        for key in [
+            "affiliate:signin",
+            "scheduler:notify",
+            "approval:followers_command",
+            "missing:followers_command",
+            "limit:divoom:reached",
+        ] {
+            let h = health(vec![], vec![stop(key, None)]);
+            let n = &incidents(&h, &zoned())[key];
+            assert!(n.next.contains("`example fix`"), "{key}: {n:?}");
+            let t = notice::text(std::slice::from_ref(n));
+            assert!(!t.contains("400") && !t.contains("exit"), "{t}");
+            let end = over(key, &h).title;
+            assert!(end.contains("again") && !end.contains(':'), "{end}");
+        }
+    }
+
     #[test]
     fn news_is_each_new_incident_once_and_each_one_ended() {
-        let told: BTreeMap<String, String> =
-            [("job:a".to_string(), "a (job:a) is overdue: x".to_string())].into();
-        let now: BTreeMap<String, String> = [
-            (
-                "job:a".to_string(),
-                "a (job:a) is overdue: later".to_string(),
-            ),
-            (
-                "job:b".to_string(),
-                "b (job:b) is not running: y".to_string(),
-            ),
+        let told: BTreeMap<String, String> = [
+            ("job:a".to_string(), "as an older build said it".to_string()),
+            ("job:com.example.job".to_string(), "x".to_string()),
         ]
         .into();
-        let n = news(&told, &now);
-        assert_eq!(n.len(), 1, "a told incident is not told again: {n:?}");
-        assert_eq!((n[0].key.as_str(), n[0].cleared), ("job:b", false));
-        let n = news(&now, &BTreeMap::new());
-        assert!(n.iter().all(|e| e.cleared));
-        assert_eq!(message(&n), "creator-portal health\ncleared: a (job:a) is overdue\ncleared: b (job:b) is not running");
-        let b = blocks(&n);
-        assert!(b["blocks"][1]["text"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("is fine again"));
+        let n = Notice::problem("t".into(), "a".into(), "n".into());
+        let now = [("job:a".to_string(), n.clone()), ("job:b".to_string(), n)].into();
+        let h = health(vec![red(WATCHER, "ok", Some(5))], vec![]);
+        let n = news(&told, &now, &h);
+        let keys: Vec<(&str, bool)> = n.iter().map(|e| (e.key.as_str(), e.cleared)).collect();
+        assert_eq!(keys, [("job:b", false), ("job:com.example.job", true)]);
+        assert_eq!(n[1].text, "Community watcher is running again");
+        let gone = news(&told, &BTreeMap::new(), &h);
+        assert_eq!(gone[0].text, "a is no longer watched");
+    }
+
+    #[test]
+    fn a_stop_that_only_changed_is_not_told_as_over() {
+        let moved = |stops| health(vec![], stops);
+        // Now told by the snapshot's own alert, or here under another key.
+        let h = moved(vec![stop(
+            "affiliate:endpoint",
+            Some("the snapshot's own alert"),
+        )]);
+        assert!(unfinished("affiliate:signin", &h));
+        let h = moved(vec![stop("missing:followers_command", None)]);
+        assert!(unfinished("approval:followers_command", &h));
+        assert!(!unfinished("affiliate:signin", &h));
+        let h = moved(vec![stop("limit:tiktok:reached", None)]);
+        assert!(!unfinished("limit:divoom:reached", &h));
+        // Still the same stop is not a change.
+        assert!(!unfinished("limit:tiktok:reached", &h));
+    }
+
+    #[test]
+    fn the_scheduler_and_the_watcher_are_known_by_their_state_files() {
+        let cfg = Config {
+            scheduler_state: Some("/x/scheduler.json".into()),
+            watcher_state: Some("/x/watch.json".into()),
+            ..Config::default()
+        };
+        let mut jobs = vec![
+            job(
+                "com.example.poster",
+                Some(3),
+                Some("/x/scheduler.json".into()),
+            ),
+            job("com.example.other", Some(3), Some("/x/else.json".into())),
+            job("com.example.watch", Some(5), Some("/x/watch.json".into())),
+            job("com.example.daemon", None, None),
+        ];
+        let before = jobs[1].name.clone();
+        name_by_state(&cfg, &mut jobs);
+        assert_eq!(jobs[0].name, SCHEDULER);
+        assert_eq!(jobs[1].name, before);
+        assert_eq!(jobs[2].name, WATCHER);
     }
 
     #[test]
@@ -1403,11 +1645,7 @@ mod tests {
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["stops"], json!([]), "a v1 reader sees no stop");
         assert!(v["warnings"][0].get("warning").is_none());
-        let inc = incidents(&h);
-        assert!(
-            inc["limit:divoom:near"].starts_with("Divoom posts nears a stop: its last read gave"),
-            "{inc:?}"
-        );
+        assert!(incidents(&h, &zoned()).is_empty(), "nothing is wrong yet");
         let phone = phone_copy(&h);
         assert_eq!(phone["stops"], json!([]));
         assert_eq!(phone["warnings"], json!(["Divoom posts (portal snapshot)"]));
@@ -1479,7 +1717,7 @@ mod tests {
             Some("creator-portal followers --send")
         );
         assert_eq!(
-            incidents(&h).keys().collect::<Vec<_>>(),
+            incidents(&h, &zoned()).keys().collect::<Vec<_>>(),
             ["approval:followers_command"]
         );
 

@@ -19,6 +19,7 @@ why it is built this way; read it first.
 | `src/snapshot.rs` | One hourly snapshot and the rules that keep a scheduled run from raising a dialog |
 | `src/recheck.rs` | `recheck <platform>`: one `accounts list` that clears a stopped platform's stop, at most once in 5 minutes per program, kept apart from the runs so the pace stands |
 | `src/alert.rs` | A scheduled run's stops and returns, sent once through the configured alert tool; the checked, unattended call that `followers.rs` also makes |
+| `src/notice.rs` | The words and the Slack card of a message about a problem: what is wrong, what it affects, what happens next. Alerts are for problems only, and never carry a tool's own message |
 | `src/followers.rs` | The daily followers card: each platform's count and its change over 1 and 7 days, sent once a day through `followers_command`, the day sent kept in `followers-sent.json` |
 | `src/import.rs` | A watcher's counts log into the store |
 | `src/plan.rs` | `calendar.yaml` and publish ledgers; joining posts to designs |

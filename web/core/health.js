@@ -77,7 +77,7 @@ export function healthCard(v) {
   body.append(h("h3", {}, "Open stops"));
   if (!v.stops?.length) body.append(h("p", { class: "cp-muted" }, "None."));
   else body.append(stopList(v.stops));
-  if (v.warnings?.length) body.append(h("h3", {}, "Warnings"), stopList(v.warnings));
+  if (v.warnings?.length) body.append(h("h3", {}, "Warnings"), stopList(v.warnings, () => "Not told in Slack: nothing is stopped yet."));
   if (v.problems?.length) body.append(h("p", { class: "cp-muted" }, `Could not check: ${v.problems.join("; ")}`));
   return body;
 }
@@ -86,7 +86,7 @@ export function healthCard(v) {
 const toldWords = (s) => (s.untold ? "Not told in Slack: the alert command is what stopped." : s.told_by ? `Told in Slack by ${s.told_by}.` : "Told in Slack by the health alert.");
 
 /** Stops (or warnings) as the API gives them, each with its remedy and who tells it. */
-function stopList(stops) {
+function stopList(stops, told = toldWords) {
   return h(
     "ul",
     { class: "cp-health-list" },
@@ -98,7 +98,7 @@ function stopList(stops) {
         h("span", { class: "cp-muted" }, ` · ${SOURCES[s.source] || s.source}`),
         h("div", {}, s.why),
         s.remedy ? h("div", {}, "Run by hand: ", h("code", {}, s.remedy)) : null,
-        h("div", { class: "cp-muted" }, toldWords(s)),
+        h("div", { class: "cp-muted" }, told(s)),
       ),
     ),
   );

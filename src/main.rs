@@ -20,6 +20,7 @@ mod import;
 mod inbox;
 mod kept;
 mod messages;
+mod notice;
 mod paths;
 mod people;
 mod phone;
@@ -163,12 +164,12 @@ enum Command {
     /// stopped, exits 5, 3 for a sign-in or 2 for a profile to put right.
     /// Its tool's first keychain read may ask.
     Recheck { platform: String },
-    /// Send a message through `alert_command` now, interactively, to see it
-    /// arrive, and allow scheduled snapshots to run that exact command
-    /// (this build of the program, with these arguments: its first keychain
-    /// read may ask). Run it again after changing any argument.
+    /// Allow scheduled runs to send their alerts through `alert_command`:
+    /// this build of the program, with these arguments. Has the program
+    /// read its key (`auth key`; the keychain may ask) and posts nothing.
+    /// Run it again after changing any argument or updating the program.
     Alert {
-        /// The message (default: a short test).
+        /// Post this message instead, to see it arrive in a new channel.
         text: Option<String>,
     },
     /// Each platform's followers at its latest reading, and the change over
@@ -1073,18 +1074,23 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Alert { text } => {
             let cfg = config::load(cfg_path)?;
             let store = open_store()?;
-            let text = text.clone().unwrap_or_else(|| {
-                "creator-portal: a test. Scheduled snapshots say here when they stop reading a platform."
-                    .into()
-            });
-            let (path, skipped) = alert::send_now(&cfg, &store, &text)?;
+            let (path, skipped) = match text {
+                Some(t) => alert::send_now(&cfg, &store, t)?,
+                None => (alert::allow(&cfg, &store)?, None),
+            };
+            let sent = text.is_some();
             output::emit(
                 json_mode,
                 "creator-portal-alert",
-                json!({"sent": true, "program": path.display().to_string(), "note": skipped}),
+                json!({"sent": sent, "allowed": true, "program": path.display().to_string(), "note": skipped}),
                 |_| {
                     println!(
-                        "sent through {}; scheduled snapshots send their alerts through it",
+                        "{} {}; scheduled runs send their alerts through it",
+                        if sent {
+                            "sent through"
+                        } else {
+                            "nothing posted; allowed"
+                        },
                         path.display()
                     );
                     if let Some(n) = &skipped {
@@ -1220,6 +1226,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     let told = match (&s.told_by, s.untold) {
                         (_, true) => "not told: the alert command is what stopped".to_string(),
                         (Some(t), _) => format!("told by {t}"),
+                        _ if s.warning => "not told: nothing is stopped yet".to_string(),
                         (None, _) => "told by these alerts".to_string(),
                     };
                     let remedy = s
