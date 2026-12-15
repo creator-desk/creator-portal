@@ -408,6 +408,27 @@ exit $(cat "$d/code")
     }
 
     #[test]
+    fn each_state_has_the_exit_code_the_readme_gives_it() {
+        for (state, code) in [
+            ("ok", 0),
+            ("not_stopped", 0),
+            ("waiting", 1),
+            ("busy", 1),
+            ("profile", 2),
+            ("account", 2),
+            ("signin", 3),
+            ("blocked", 5),
+            ("missing", 5),
+            ("unavailable", 5),
+            ("timeout", 5),
+            ("failed", 5),
+        ] {
+            let r = Recheck::unasked("threads", state, String::new());
+            assert_eq!(r.exit_code(), code, "{state}");
+        }
+    }
+
+    #[test]
     fn a_run_recorded_while_a_recheck_asks_outranks_it() {
         let d = tempfile::tempdir().unwrap();
         let store = Store::open(&d.path().join("data")).unwrap();

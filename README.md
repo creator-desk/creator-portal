@@ -843,7 +843,7 @@ Every command takes `--json` and prints one document tagged
 |---|---|
 | 0 | ok |
 | 1 | any other failure; for `recheck`, not asked now (`waiting`, `busy`): try again later |
-| 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet |
+| 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet; for `recheck`, `profile` or `account` |
 | 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`); for `recheck`, `signin` |
 | 4 | not found |
 | 5 | upstream (a platform that has blocked the app among them); for `recheck`, still stopped in any state not named above; or a reply whose fate is unknown |
