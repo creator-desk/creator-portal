@@ -36,6 +36,7 @@ why it is built this way; read it first.
 | `src/kept.rs` | Copies kept as JSON files in the data directory: tagged with a schema, replaced whole |
 | `src/phone.rs`, `src/thumb.rs` | The phone's copy: one document from the store and files, and the art in it at 64 by 64 |
 | `src/publish.rs` | Uploading that copy to the owner's Drive (pk-cli-drive) |
+| `src/offsite.rs` | The store's newest daily backup on the owner's Drive (`backup_drive`), sent by the same job, its md5 checked, 7 kept (`offsite.json`); `backup restore` |
 | `src/schedule.rs` | The launchd jobs |
 | `web/` | The page, embedded at build time: `index.html`, `app.js` (reads the documents and mounts a skin), `core/` (what every skin shares, the Divoom, Playlists and People views, the comment thread and the player included), `skins/<id>/` (each look's `skin.js` and `skin.css`). `ASSETS` in `server.rs` lists every file; a test keeps it in step with the folder |
 | `site/` | The phone page, published to GitHub Pages: what `site/build.mjs` (`make site`) lays over `web/`, with the home-screen icons `site/icons.mjs` draws from `icon.svg` and the file list `sw.js` keeps. `core/api.js` stands in for `web/core/api.js` and exports every name it does |

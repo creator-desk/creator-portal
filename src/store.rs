@@ -229,6 +229,28 @@ pub fn hour_of(t: jiff::Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:00:00Z").to_string()
 }
 
+/// The daily backup's file name for the (UTC) day of `t`.
+pub fn daily_name(t: jiff::Timestamp) -> String {
+    t.strftime("portal-%Y-%m-%d.db").to_string()
+}
+
+/// Whether a file name is a daily backup's: `portal-YYYY-MM-DD.db`.
+pub fn is_daily(name: &str) -> bool {
+    name.strip_prefix("portal-")
+        .and_then(|n| n.strip_suffix(".db"))
+        .is_some_and(|d| d.len() == 10 && d.parse::<jiff::civil::Date>().is_ok())
+}
+
+/// The daily backups in `data`, the oldest first.
+pub fn daily_backups(data: &Path) -> Vec<PathBuf> {
+    let mut daily: Vec<PathBuf> = std::fs::read_dir(paths::backups(data))
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    daily.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_daily));
+    daily.sort();
+    daily
+}
+
 impl Store {
     /// Open (and create or migrate) the store in `dir`.
     pub fn open(dir: &Path) -> Result<Self, CliError> {
@@ -293,21 +315,12 @@ impl Store {
     /// Today's backup when there is none yet, keeping the newest
     /// [`KEEP_BACKUPS`] daily ones. `None` when today's already exists.
     pub fn daily_backup(&self) -> Result<Option<PathBuf>, CliError> {
-        let today = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
-        let dir = paths::backups(&self.dir);
-        if dir.join(format!("portal-{today}.db")).exists() {
+        let now = jiff::Timestamp::now();
+        if paths::backups(&self.dir).join(daily_name(now)).exists() {
             return Ok(None);
         }
-        let made = self.copy_to(&today)?;
-        let mut daily: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
-            .unwrap_or_default();
-        daily.retain(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.len() == "portal-YYYY-MM-DD.db".len() && n.starts_with("portal-20")
-            })
-        });
-        daily.sort();
+        let made = self.copy_to(&now.strftime("%Y-%m-%d").to_string())?;
+        let mut daily = daily_backups(&self.dir);
         while daily.len() > KEEP_BACKUPS {
             let _ = std::fs::remove_file(daily.remove(0));
         }

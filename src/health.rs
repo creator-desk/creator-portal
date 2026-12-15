@@ -335,6 +335,10 @@ pub struct Health {
     /// Apart from `stops`, and not counted against `ok`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Stop>,
+    /// The store's copy off this computer; none when `backup_drive` is not
+    /// set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::offsite::Shown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awake_since: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -494,6 +498,9 @@ fn clip(s: &str) -> String {
 /// The scope of the scheduler's own alerts in its state file: while it
 /// is stopped, the scheduler can tell nothing, so these alerts tell it.
 const SCHEDULER_ALERTS_SCOPE: &str = "notify";
+
+/// The stop of the store's copy off this computer.
+const BACKUP_STOP: &str = "backup:offsite";
 
 /// The scheduler's open stops, through its state file's reader.
 fn scheduler_stops(cfg: &Config, problems: &mut Vec<String>) -> Vec<Stop> {
@@ -700,6 +707,35 @@ fn limit_stops(cfg: &Config, store: &Store) -> Result<Vec<Stop>, String> {
     Ok(out)
 }
 
+/// The store's copy off this computer: a stop once every upload has failed
+/// for a day, and a warning until there is a first one.
+fn backup_stop(b: &crate::offsite::Shown) -> Option<Stop> {
+    let last = match &b.last_ok {
+        Some(t) => match t.parse::<Timestamp>() {
+            Ok(t) => format!("the last good copy is of {}", local_time(t)),
+            Err(_) => format!("the last good copy is of {t}"),
+        },
+        None => "there is no copy yet".into(),
+    };
+    if !b.stopped && b.last_ok.is_some() {
+        return None;
+    }
+    let why = match &b.problem {
+        Some(p) => format!("{last}: {p}"),
+        None => last,
+    };
+    Some(Stop {
+        key: BACKUP_STOP.into(),
+        source: "backup".into(),
+        what: "Copy off this Mac".into(),
+        why: clip(&why),
+        remedy: Some(crate::offsite::UPLOAD.into()),
+        told_by: None,
+        untold: false,
+        warning: !b.stopped,
+    })
+}
+
 /// Check now.
 pub fn check(cfg: &Config, store: &Store) -> Health {
     let jobs = jobs(cfg, &store.dir);
@@ -736,6 +772,8 @@ pub fn check_with(
         });
     }
     stops.extend(portal_stops(cfg, store, &mut problems));
+    let backup = crate::offsite::shown(cfg, &store.dir, now);
+    stops.extend(backup.as_ref().and_then(backup_stop));
     let (warnings, stops): (Vec<Stop>, Vec<Stop>) = stops.into_iter().partition(|s| s.warning);
     let bad: Vec<String> = jobs
         .iter()
@@ -773,6 +811,7 @@ pub fn check_with(
         jobs,
         stops,
         warnings,
+        backup,
         awake_since: l.awake_since.map(store::stamp),
         problems,
     }
@@ -785,6 +824,7 @@ fn source_words(source: &str) -> &str {
         "portal" => "portal snapshot",
         "website" => "website read",
         "affiliate" => "affiliate read",
+        "backup" => "store backup",
         s => s,
     }
 }
@@ -933,6 +973,11 @@ fn stop_words(s: &Stop) -> Notice {
                 None => "install its program on the Mac again.".into(),
             },
         ),
+        BACKUP_STOP => Notice::problem(
+            "The portal's history is no longer copied off the Mac".into(),
+            "The portal itself works. If the Mac's disk failed now, the newest counts would be lost for good.".into(),
+            run("the portal tries again every hour, and a message follows when it works. To see what is wrong, ", ""),
+        ),
         k if k.starts_with("limit:") => Notice::problem(
             format!("{} are more than the portal reads", s.what),
             "The views and likes of the oldest ones stand still. New posts are not affected."
@@ -982,6 +1027,7 @@ fn over(key: &str, h: &Health) -> Notice {
         "affiliate" => "Amazon Associates can be read again".into(),
         "scheduler:notify" => "The posting scheduler can send its alerts again".into(),
         "followers_command" => "The daily followers message can be sent again".into(),
+        BACKUP_STOP => "The portal's history is copied off the Mac again".into(),
         k if k.starts_with("limit:") => {
             let name = crate::alert::display_name(&k["limit:".len()..]);
             format!("All of the {name} posts are read again")
@@ -1159,6 +1205,27 @@ mod tests {
 
     fn temp() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
+    }
+
+    #[test]
+    fn the_copy_off_this_mac_warns_until_there_is_one_and_stops_after_a_day() {
+        let b = |last_ok: Option<&str>, problem: Option<&str>, stopped| crate::offsite::Shown {
+            last_ok: last_ok.map(String::from),
+            file: None,
+            bytes: None,
+            problem: problem.map(String::from),
+            stopped,
+        };
+        let at = Some("2001-01-01T00:00:00Z");
+        assert!(backup_stop(&b(at, None, false)).is_none());
+        assert!(backup_stop(&b(at, Some("no network"), false)).is_none());
+        assert!(backup_stop(&b(None, None, false)).unwrap().warning);
+        let s = backup_stop(&b(at, Some("no network"), true)).unwrap();
+        assert!(!s.warning && s.why.ends_with(": no network"), "{}", s.why);
+        let n = stop_words(&s);
+        assert!(n.title.contains("no longer copied off the Mac"));
+        assert!(n.next.contains("`creator-portal backup upload`"));
+        assert!(!n.affects.contains("no network") && !n.next.contains("no network"));
     }
 
     #[test]

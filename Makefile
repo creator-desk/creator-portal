@@ -76,7 +76,7 @@ smoke: build
 	@$(HERMETIC) ./target/debug/$(BIN) reply youtube v c hi --json </dev/null >/dev/null 2>&1; \
 		test $$? -eq 6 || { echo "smoke: a reply that cannot ask did not exit 6"; exit 1; }
 	@for c in serve snapshot status designs posts history reception calendar inbox reply link release \
-		backup "schedule install" "schedule remove" "schedule status" "config show" "config path" \
+		backup "backup status" "backup upload" "backup restore" "schedule install" "schedule remove" "schedule status" "config show" "config path" \
 		publish "publish status" "publish schedule install" "publish schedule remove" \
 		"publish schedule status" "serve agent install" "serve agent remove" "serve agent status" "serve agent restart" \
 		"drive login" "drive status" "drive logout" "drive folder create" \

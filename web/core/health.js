@@ -25,6 +25,7 @@ const SOURCES = {
   portal: "Portal snapshot",
   website: "Website read",
   affiliate: "Affiliate read",
+  backup: "Store backup",
 };
 
 /** How often the Mac's pill checks again. */
@@ -78,8 +79,17 @@ export function healthCard(v) {
   if (!v.stops?.length) body.append(h("p", { class: "cp-muted" }, "None."));
   else body.append(stopList(v.stops));
   if (v.warnings?.length) body.append(h("h3", {}, "Warnings"), stopList(v.warnings, () => "Not told in Slack: nothing is stopped yet."));
+  body.append(h("h3", {}, "Backup"), h("p", {}, backupWords(v.backup)));
   if (v.problems?.length) body.append(h("p", { class: "cp-muted" }, `Could not check: ${v.problems.join("; ")}`));
   return body;
+}
+
+/** The store's copy off this Mac, as /api/health gives it. */
+export function backupWords(b) {
+  if (!b) return "The history is kept on this Mac only: backup_drive is not set.";
+  if (!b.last_ok) return "No copy off this Mac yet.";
+  const size = b.bytes ? `, ${Math.ceil(b.bytes / 1024).toLocaleString("en-US")} KB` : "";
+  return `Last good copy on your Drive: ${when(b.last_ok)} (${b.file}${size}).${b.problem ? " The newest upload failed; it is tried again every hour." : ""}`;
 }
 
 /** Who tells a stop in Slack. */

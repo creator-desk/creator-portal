@@ -347,3 +347,12 @@ test("end labels that would touch are spread apart, in their lines' order, withi
   assert.deepEqual(ys(c.spread(at([40, 120]), 26, 20, 220)), [40, 120], "labels apart stay where their lines end");
   assert.deepEqual(ys(c.spread(at([10]), 26, 20, 220)), [20], "kept inside the plot");
 });
+
+test("the Health card says when the last good copy off the Mac was made, or that there is none", async () => {
+  const { backupWords } = await core("health.js");
+  assert.match(backupWords(undefined), /on this Mac only/);
+  assert.equal(backupWords({ problem: "no network" }), "No copy off this Mac yet.");
+  const b = { last_ok: "2001-01-01T00:12:00Z", file: "portal-2001-01-01.db.gz", bytes: 2048 };
+  assert.match(backupWords(b), /^Last good copy on your Drive: .*\(portal-2001-01-01\.db\.gz, 2 KB\)\.$/);
+  assert.match(backupWords({ ...b, problem: "no network" }), /The newest upload failed/);
+});

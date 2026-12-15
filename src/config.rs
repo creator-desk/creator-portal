@@ -190,6 +190,10 @@ pub struct Config {
     /// (`gdrive:<profile>/<folder id>`), used only by `publish`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_drive: Option<String>,
+    /// The folder on the owner's Google Drive the store's newest daily
+    /// backup goes to (`offsite.rs`), by the same hourly job. Off until set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_drive: Option<String>,
     /// Put other people's names and words in the phone copy: who follows
     /// and is followed, and each post's comments, by name and text only.
     /// The snapshot then also reads the follow lists, and each thread whose
@@ -282,7 +286,7 @@ pub const META_EVERY: u32 = 6;
 /// The keys `config set` takes.
 pub const KEYS: &str = "plan_dir, scheduler_state, website_account, website_host, affiliate_profile, affiliate_program, watcher_log, watcher_state, watcher_stats, watcher_platform, health_jobs, \
                         port, post_limit, read_every, profile.<platform>, art, art_face, playlists, playlist_library, flow_tool, \
-                        pixoo, phone_drive, alert_command, alert_blocks, \
+                        pixoo, phone_drive, backup_drive, alert_command, alert_blocks, \
                         followers_command, followers_blocks, followers_hour, \
                         phone_people, phone_messages";
 
@@ -419,11 +423,15 @@ impl Config {
             "playlists" => self.playlists = text(value),
             "playlist_library" => self.playlist_library = text(value),
             "pixoo" => self.pixoo = text(value),
-            "phone_drive" => {
+            "phone_drive" | "backup_drive" => {
                 if !value.is_empty() {
                     pk_cli_drive::google::DriveSpec::parse(value)?;
                 }
-                self.phone_drive = text(value);
+                if key == "phone_drive" {
+                    self.phone_drive = text(value);
+                } else {
+                    self.backup_drive = text(value);
+                }
             }
             "flow_tool" | "alert_command" | "followers_command" => {
                 let items = value
