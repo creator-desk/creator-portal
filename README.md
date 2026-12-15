@@ -394,6 +394,19 @@ the same.
   of it has not had an interactive run yet (after an upgrade, say), which
   an interactive `creator-portal alert` or `creator-portal followers --send`
   clears, or because its program is not installed.
+- **Clearing a platform's stop.** Each names `creator-portal recheck
+  <platform>`, for once what stopped it is put right. It makes one
+  `accounts list` call instead of waiting for the next snapshot (up to
+  six hours for Meta's platforms). If the answer names the platform's
+  account, the stop is cleared, any hold is lifted, and so are the stops
+  of platforms the snapshot left unasked because this one's app was
+  blocked. If not, the stop stays, with what the tool said now. It stores
+  no counts and does not move the platform's next read; a platform whose
+  numbers are old shows as stale until then, and the alert that it reads
+  again goes with that read. A platform that is not stopped is not asked,
+  and one program (`meta` reads three platforms) is rechecked at most
+  once in five minutes. It is an interactive command: the tool's keychain
+  may ask.
 - **Warnings.** A platform whose last good read gave nine tenths of
   `post_limit` posts or more: past the limit its oldest posts are no
   longer read and their counts stop. At the limit it is an open stop.
@@ -811,6 +824,7 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists` | The playlists view's document |
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
+| `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile` or `account`. `cleared` lists the platforms whose stop ended |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
@@ -828,10 +842,11 @@ Every command takes `--json` and prints one document tagged
 | Code | Meaning |
 |---|---|
 | 0 | ok |
-| 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet |
-| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`) |
+| 1 | any other failure; for `recheck`, not asked now (`waiting`, `busy`): try again later |
+| 2 | usage, or a platform's profile that is to be set, is another account's, or has no snapshot to be compared with yet; for `recheck`, `profile` or `account` |
+| 3 | sign-in to renew; for `website read`, no Cloudflare token or one Cloudflare refused (`token`), or a keychain that asks before this build reads it (`allow`); for `affiliate read`, Amazon wants the owner to sign in again (`signin`); for `recheck`, `signin` |
 | 4 | not found |
-| 5 | upstream (a platform that has blocked the app among them), or a reply whose fate is unknown |
+| 5 | upstream (a platform that has blocked the app among them); for `recheck`, still stopped in any state not named above; or a reply whose fate is unknown |
 | 6 | confirmation needed |
 
 ## Why this stack

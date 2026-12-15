@@ -28,6 +28,7 @@ mod platforms;
 mod playlists;
 mod profile;
 mod publish;
+mod recheck;
 mod runner;
 mod schedule;
 mod sent;
@@ -156,6 +157,12 @@ enum Command {
     },
     /// Lift a platform's hold so scheduled snapshots call it again.
     Release { platform: String },
+    /// Ask a stopped platform whether it answers again, with one accounts
+    /// list, and clear its stop if it does. Leaves the snapshot's pace as it
+    /// is. Not again within 5 minutes (exit 1, not asked). While it is still
+    /// stopped, exits 5, 3 for a sign-in or 2 for a profile to put right.
+    /// Its tool's first keychain read may ask.
+    Recheck { platform: String },
     /// Send a message through `alert_command` now, interactively, to see it
     /// arrive, and allow scheduled snapshots to run that exact command
     /// (this build of the program, with these arguments: its first keychain
@@ -1011,6 +1018,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             );
             Ok(())
         }
+        Command::Recheck { platform } => {
+            let cfg = config::load(cfg_path)?;
+            let store = open_store()?;
+            let r = recheck::run(&cfg, &store, platform)?;
+            output::emit(json_mode, "creator-portal-recheck", to_value(&r), |_| {
+                let detail = r.detail.as_deref().unwrap_or("");
+                println!("{platform}: {} ({detail})", r.state);
+                if !r.cleared.is_empty() {
+                    println!("cleared: {}", r.cleared.join(", "));
+                }
+            });
+            match r.exit_code() {
+                0 => Ok(()),
+                code => std::process::exit(code),
+            }
+        }
         Command::Followers { send } => {
             let cfg = config::load(cfg_path)?;
             let store = open_store()?;
@@ -1317,6 +1340,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     "reply",
                     "link",
                     "release",
+                    "recheck",
                     "backup",
                     "schedule",
                     "publish",

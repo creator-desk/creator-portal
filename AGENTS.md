@@ -12,11 +12,12 @@ why it is built this way; read it first.
 | `src/runner.rs` | Running a platform tool: PATH lookup, `--json`, timeouts, the family's error document, per-platform locks, code-signature hashes |
 | `src/platforms.rs` | One platform: `info` probe, the profile check, reads, the reply call, and the read-only adapter for `pixoo community`'s own documents |
 | `src/profile.rs` | The profile each platform's tool is given: its refusals (state `profile`), and whether it is the account stored (state `account`) |
-| `src/store.rs` | The SQLite store: migrations, backups, runs, posts, counts, accounts, holds, links, reply attempts |
+| `src/store.rs` | The SQLite store: migrations, backups, runs, posts, counts, accounts, holds, links, rechecks, reply attempts |
 | `src/website.rs` | The brand site's visits from Cloudflare Web Analytics: the GraphQL read, the keychain token read with dialogs off on scheduled runs, `website.json`, the stored days and the `website` view |
 | `src/health.rs` | The Health card: launchd jobs (`launchctl list`, `ps`, `sysctl` wake and boot times, heartbeat files), the sources' open stops, the line for the phone, and the once-per-incident alerts (`health-told.json`) |
 | `src/affiliate.rs` | The Amazon Associates figures through `amz-assoc`: the once-a-day rule by exit code and `error.reason`, the three calls and their log (`affiliate-runs.jsonl`), `affiliate.json`, the stored days, the `affiliate` view and its phone copy (totals only) |
 | `src/snapshot.rs` | One hourly snapshot and the rules that keep a scheduled run from raising a dialog |
+| `src/recheck.rs` | `recheck <platform>`: one `accounts list` that clears a stopped platform's stop, at most once in 5 minutes per program, kept apart from the runs so the pace stands |
 | `src/alert.rs` | A scheduled run's stops and returns, sent once through the configured alert tool; the checked, unattended call that `followers.rs` also makes |
 | `src/followers.rs` | The daily followers card: each platform's count and its change over 1 and 7 days, sent once a day through `followers_command`, the day sent kept in `followers-sent.json` |
 | `src/import.rs` | A watcher's counts log into the store |

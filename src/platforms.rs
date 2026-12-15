@@ -197,6 +197,11 @@ impl Cli {
     /// The platform's accounts, and the warnings the list carried. A CLI
     /// that has no `accounts list` (exit 2) gives none, which is not an error.
     pub fn accounts(&self) -> Result<Vec<Account>, Problem> {
+        Ok(self.accounts_if_listed()?.unwrap_or_default())
+    }
+
+    /// [`Cli::accounts`], with `None` for a CLI that has no `accounts list`.
+    pub fn accounts_if_listed(&self) -> Result<Option<Vec<Account>>, Problem> {
         match self.mode {
             Mode::Social => {
                 let what = format!("{} accounts list", self.cfg.program);
@@ -204,17 +209,18 @@ impl Cli {
                     Outcome::Ok(v) => {
                         let list: Paged<Account> = parse(&v, schema::ACCOUNT_LIST)
                             .map_err(|e| Problem::new("unavailable", format!("{what}: {e}")))?;
-                        Ok(list
-                            .items
-                            .into_iter()
-                            .filter(|a| a.platform == self.cfg.name)
-                            .collect())
+                        Ok(Some(
+                            list.items
+                                .into_iter()
+                                .filter(|a| a.platform == self.cfg.name)
+                                .collect(),
+                        ))
                     }
-                    o @ Outcome::Failed { code: 2, .. } if !o.refused_profile() => Ok(Vec::new()),
+                    o @ Outcome::Failed { code: 2, .. } if !o.refused_profile() => Ok(None),
                     o => Err(self.problem(&what, &o)),
                 }
             }
-            Mode::PixooCommunity => Ok(Vec::new()),
+            Mode::PixooCommunity => Ok(None),
         }
     }
 
