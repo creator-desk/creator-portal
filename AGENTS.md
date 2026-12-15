@@ -67,15 +67,15 @@ why it is built this way; read it first.
   never a value. A stacked total that includes a join or a carried-on reading
   says "about". Never present an old reading as current.
 - **Unattended runs raise no dialog.** A scheduled run calls a platform
-  tool's binary that has not run at the screen (with the profile it is
+  tool's binary that has not run interactively (with the profile it is
   given now) only as `auth key --no-dialog --json`, which cannot raise a
   dialog. It accepts the build when that build read its key with grant
   `always`, and otherwise holds the platform, as it holds one whose call
   timed out (`snapshot.rs`). A tool that refuses the profile there has read
   no key, so it is not held: the state is `profile`, and the next run that
   is due asks again. The alert tool and the followers card's command have no
-  such check: a scheduled run calls only the command that has run at the
-  screen, through `alert::allowed`, `alert::send_and_allow` and
+  such check: a scheduled run calls only the command that has run
+  interactively, through `alert::allowed`, `alert::send_and_allow` and
   `alert::call` (`alert.rs`, `followers.rs`). Keep it that way. Do not add
   a retry loop around a tool call.
 - **Divoom's extra reads give way.** A call to Divoom a snapshot makes

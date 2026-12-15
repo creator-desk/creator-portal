@@ -84,12 +84,12 @@ Setting it up:
    Pages project: its Metrics tab, then redeploy), and make an API token
    with one permission, Account → Account Analytics → Read, for the one
    account.
-2. Put the token in the keychain at the screen, where `security` asks for it
+2. Put the token in the keychain with `security`, which asks for it
    and it is never on a command line:
    `security add-generic-password -U -s piekstra.creator-portal -a cloudflare-analytics -w`
 3. `creator-portal config set website_account <the account id>` and
    `creator-portal config set website_host <the site's host>`.
-4. `creator-portal website read` at the screen. A new build's first read of
+4. `creator-portal website read` yourself. A new build's first read of
    the token asks the keychain once; allow it always, and the hourly runs
    read it with dialogs off. Until then they say `allow` and read nothing.
 
@@ -289,7 +289,7 @@ pace is plenty for counts.
 
 Instagram, Facebook and Threads are read every 6 hours. One Meta app reads
 all three, and Meta blocked it after a day of hourly reads. Every run,
-scheduled or at the screen, the portal's Refresh included, skips a platform
+scheduled or interactive, the portal's Refresh included, skips a platform
 until its pace has passed since the last run that called its tool, and says
 when it is next. A run whose tool refused its profile does not count. Only
 `creator-portal snapshot --platform <name>` reads it before its turn.
@@ -298,8 +298,7 @@ two hours past its pace, and its chart joins one reading to the next. An
 hour between them has no value of its own, and a longer wait is a gap, joined
 dashed and shaded.
 
-A scheduled run happens with nobody at the screen, so it never calls a
-tool in a way that could put up a dialog:
+A scheduled run never calls a tool in a way that could put up a dialog:
 
 - On macOS a newly built tool's first keychain read may ask for
   permission. So when a tool's binary has not run here before, the run
@@ -308,8 +307,8 @@ tool in a way that could put up a dialog:
   If that very build read its key with grant `always`, the run accepts it
   and reads the platform, and the run's result says so. Otherwise (a key
   that would need a dialog, a tool without that command, or no answer in
-  30 seconds) the portal holds that platform ("held for you") until a run
-  at the screen: `creator-portal snapshot`, or Refresh in the portal. A
+  30 seconds) the portal holds that platform ("held for you") until an
+  interactive run: `creator-portal snapshot`, or Refresh in the portal. A
   tool that refuses the profile (missing, unknown, or too old for
   `--profile`) is not held: the platform shows as "Profile to set", and the
   next run that is due asks again. A
@@ -318,7 +317,7 @@ tool in a way that could put up a dialog:
   keychain item.
 - When a call runs out of time, most likely on such a dialog, the platform
   is held the same way.
-- A run at the screen accepts the binary it finds and lifts the hold once
+- An interactive run accepts the binary it finds and lifts the hold once
   the platform answers. `creator-portal release <platform>` lifts a hold
   by hand.
 
@@ -353,13 +352,13 @@ card cannot be written to the data directory.
   calls the tool at most once: nothing is retried within a run. What was
   told belongs to the command that told it, so after a change of channel
   or tool the next run tells the new one what is stopped now.
-- A run at the screen sends nothing, since you see its results.
+- An interactive run sends nothing, since you see its results.
 - The alert tool is called like a platform's tool. A scheduled run calls
-  only the command, binary and arguments alike, that has run here at the
-  screen. Run `creator-portal alert`, which sends a test, after setting
+  only the command, binary and arguments alike, that has run here in an
+  interactive run. Run `creator-portal alert`, which sends a test, after setting
   `alert_command`, after changing any of it, and after the tool is
   rebuilt. One that runs out of time (30 seconds) is not called unattended
-  again until it has run at the screen once more.
+  again until it has run interactively once more.
 - An alert that fails does not fail the run, and is in its output (`alert`
   in `--json`, a warning otherwise). `creator-portal status` says whether
   alerts can be sent, which platforms they last told stopped, and how the
@@ -435,7 +434,7 @@ another channel say, and add `--blocks-stdin,--no-unfurl` and
   time (default 20), once a day. A day on which no platform's count changed
   over the day sends nothing. A send that fails is tried by the next
   scheduled run that day, and does not fail the run.
-- A scheduled run calls only the command that has run here at the screen:
+- A scheduled run calls only the command that has run here interactively:
   run `creator-portal followers --send` after setting `followers_command`,
   after changing any of it, and after the tool is rebuilt. Sent from
   `followers_hour` on, that is the day's card. `--json` gives the rows,
@@ -462,7 +461,7 @@ Two copies are kept in the data directory and change only when you ask
   playlist's members differ from the library's) still keeps the document.
 - **The account's lists** (`--live`). `pixoo playlist list` and `show` sign
   in with the Keychain, which may ask for permission, so they run only when
-  you ask at the screen; never from the hourly job. The page shows when
+  you ask for them; never from the hourly job. The page shows when
   they were read, and which planned items each list lacks or has besides,
   by title and id.
 
@@ -564,7 +563,7 @@ in once.
 
 ### Setting it up
 
-Once, at the screen, signed in to the Google account whose Drive is to
+Once, signed in to the Google account whose Drive is to
 hold the copy. A fork uses its own Pages address in place of this one.
 
 1. **A project.** In the [Google Cloud console](https://console.cloud.google.com/projectcreate)
@@ -675,7 +674,7 @@ See SECURITY.md for what the portal keeps and how to report a problem.
 make install                    # signed, from Cargo.lock
 creator-portal config set plan_dir ~/path/to/plan      # where calendar.yaml lives
 creator-portal ledger add ~/path/to/published.json --platform divoom --id-key gallery_id
-creator-portal snapshot         # the first run, at the screen
+creator-portal snapshot         # the first run, interactive
 creator-portal schedule install # then hourly
 creator-portal serve agent install --port 8766  # a read-only server, kept running
 creator-portal serve --open     # or by hand; add --writes to reply from the page
@@ -777,21 +776,21 @@ any later ledger or calendar entry for the post outranks it.
 | `history <platform> <post>` | One post's counts at every stored hour, gaps included |
 | `reception [--days N]` | The reception view's numbers |
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
-| `website read` | Read the site's last 30 days now (at the screen: a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
+| `website read` | Read the site's last 30 days now (a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
 | `health` | Whether the background jobs run and which stops are open (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether all is well |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
 | `people` | The People view's document |
-| `people refresh <platform> [--comments] [--followers]` | Read every post's comments, the follower lists, or both; name at least one (signs in: run it at the screen) |
+| `people refresh <platform> [--comments] [--followers]` | Read every post's comments, the follower lists, or both; name at least one (signs in: run it yourself, never from the hourly job) |
 | `people forget <platform> [--dry-run \| --force]` | Delete the comments, follower lists and message threads kept for a platform |
 | `inbox [--platform P]` | Comments waiting for an answer, read now |
 | `reply <platform> <post> <comment> <text> [--like] [--dry-run \| --force]` | Reply once |
 | `link <platform> <post> <design>`, `link ... --remove` | Join a post to a design by hand |
 | `link --suggested [--dry-run \| --force]` | Link every unjoined post to the design its title names |
 | `playlists` | The playlists view's document |
-| `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it at the screen) |
+| `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
 | `backup` | Copy the store now |
 | `schedule install \| remove \| status` | The hourly job |
