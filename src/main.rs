@@ -169,7 +169,8 @@ enum Command {
     /// read its key (`auth key`; the keychain may ask) and posts nothing.
     /// Run it again after changing any argument or updating the program.
     Alert {
-        /// Post this message instead, to see it arrive in a new channel.
+        /// Post this message instead: to see it arrive in a new channel, or
+        /// for a program with no `auth key`, which is allowed this way only.
         text: Option<String>,
     },
     /// Each platform's followers at its latest reading, and the change over
@@ -1078,6 +1079,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 Some(t) => alert::send_now(&cfg, &store, t)?,
                 None => (alert::allow(&cfg, &store)?, None),
             };
+            // `sent`: a message was posted. `allowed`: scheduled runs may.
             let sent = text.is_some();
             output::emit(
                 json_mode,

@@ -851,7 +851,7 @@ any later ledger or calendar entry for the post outranks it.
 | `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |
-| `alert [text]` | Let scheduled runs send their alerts through `alert_command`: this build of the program, with these arguments. The program reads its key, which may ask, and nothing is posted. With a text, that text is posted instead. Run it again after changing any argument or updating the program |
+| `alert [text]` | Let scheduled runs send their alerts through `alert_command`: this build of the program, with these arguments. The program reads its key, which may ask, and nothing is posted. With a text, that text is posted instead, which is also how a tool with no `auth key` is allowed. In `--json`, `allowed` says scheduled runs may use the command and `sent` whether a message was posted (false without a text). Run it again after changing any argument or updating the program |
 | `followers [--send]` | Each platform's followers and their change over 1 and 7 days. `--send` sends the card through `followers_command` now and lets scheduled runs run that exact command |
 | `config show \| path \| set`, `ledger list \| add \| remove` | Settings |
 | `info`, `completions <shell>` | Family conventions |
