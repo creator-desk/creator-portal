@@ -335,3 +335,15 @@ test("the website's pages, sources and countries read as words", async () => {
   assert.equal(w.countryName(""), "Not said");
   assert.equal(w.countryName("NL"), new Intl.DisplayNames(undefined, { type: "region" }).of("NL"));
 });
+
+test("end labels that would touch are spread apart, in their lines' order, within the plot", () => {
+  const at = (ys) => ys.map((y, i) => ({ id: i, at: y }));
+  const ys = (out) => out.map((t) => t.y);
+  // Three lines ending close together, at 190, 196 and 200 px.
+  const out = c.spread(at([200, 196, 190]), 26, 20, 220);
+  assert.deepEqual(out.map((t) => t.id), [2, 1, 0], "top to bottom, as the lines are");
+  for (let i = 1; i < out.length; i++) assert.ok(out[i].y - out[i - 1].y >= 26, `${ys(out)}`);
+  assert.ok(out.at(-1).y <= 220, `${ys(out)}`);
+  assert.deepEqual(ys(c.spread(at([40, 120]), 26, 20, 220)), [40, 120], "labels apart stay where their lines end");
+  assert.deepEqual(ys(c.spread(at([10]), 26, 20, 220)), [20], "kept inside the plot");
+});

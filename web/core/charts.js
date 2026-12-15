@@ -275,6 +275,24 @@ export function legend(series, { mark = "line" } = {}) {
 
 // ---- lines over hours ---------------------------------------------------------
 
+/** The height of an end label: its value and its name. */
+const TAG_H = 26;
+
+/**
+ * Places labels wanted at `at` (each a y) so that none is nearer than `gap`
+ * to the next, keeping their order and each as near its wish as the others
+ * allow, within [top, bottom] when they fit. Returns them with `y` set.
+ */
+export function spread(tags, gap, top, bottom) {
+  const out = [...tags].sort((a, b) => a.at - b.at).map((t) => ({ ...t, y: t.at }));
+  for (let i = 0; i < out.length; i++) out[i].y = Math.max(out[i].y, top + i * gap, i ? out[i - 1].y + gap : -Infinity);
+  for (let i = out.length - 1; i >= 0; i--) {
+    const room = bottom - (out.length - 1 - i) * gap;
+    out[i].y = Math.max(Math.min(out[i].y, room, i < out.length - 1 ? out[i + 1].y - gap : Infinity), top + i * gap);
+  }
+  return out;
+}
+
 /**
  * series: [{label, color, values, every}] with values aligned to hours, null
  * for "no snapshot"; `every`, the hours between the series' readings. One y axis from zero. End labels name each series at its last
@@ -302,6 +320,7 @@ export function lines(parent, { hours, series, width, height = 240, compactAxis 
     s("rect", { class: "cp-gap", x: x0, y: m.t, width: Math.max(1, x1 - x0), height: ih }, root);
   }
   hourAxes(root, { m, iw, H, x, y, ymax, hours, compactAxis });
+  const tags = [];
   for (const sr of series) {
     const { d, lone, dashed, ends } = pathFor(sr.values, x, y, sr.every || 1, { join });
     const p = s("path", { d, fill: "none", class: "cp-line", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, root);
@@ -316,10 +335,15 @@ export function lines(parent, { hours, series, width, height = 240, compactAxis 
       if (last >= 0) {
         const c = s("circle", { cx: x(last), cy: y(sr.values[last]), r: 4, "stroke-width": 2, class: "cp-dot" }, root);
         c.style.fill = sr.color;
-        s("text", { class: "cp-label", x: x(last) + 9, y: y(sr.values[last]) - 2 }, root).textContent = fmt.format(sr.values[last]);
-        s("text", { x: x(last) + 9, y: y(sr.values[last]) + 11 }, root).textContent = sr.label;
+        tags.push({ sr, last, at: y(sr.values[last]) });
       }
     }
+  }
+  // Each end label is two lines (value, then name) around its line's last
+  // value; labels that would touch are spread apart, in their lines' order.
+  for (const t of spread(tags, TAG_H, m.t + 10, H - m.b - 12)) {
+    s("text", { class: "cp-label", x: x(t.last) + 9, y: t.y - 2 }, root).textContent = fmt.format(t.sr.values[t.last]);
+    s("text", { x: x(t.last) + 9, y: t.y + 11 }, root).textContent = t.sr.label;
   }
   const cross = s("line", { class: "cp-cross", y1: m.t, y2: m.t + ih }, root);
   cross.style.display = "none";

@@ -271,6 +271,8 @@ impl HealthJob {
 
 pub const DEFAULT_PORT: u16 = 8765;
 pub const DEFAULT_POST_LIMIT: u32 = 200;
+/// The most `post_limit` may be set to.
+pub const MAX_POST_LIMIT: u32 = 1000;
 
 /// Hours between reads of the platforms read through `meta`, in every
 /// run that does not name them. One Meta app reads Instagram, Facebook and
@@ -510,9 +512,11 @@ impl Config {
                     v => Some(
                         v.parse()
                             .ok()
-                            .filter(|n: &u32| (1..=1000).contains(n))
+                            .filter(|n: &u32| (1..=MAX_POST_LIMIT).contains(n))
                             .ok_or_else(|| {
-                                CliError::Usage(format!("post_limit must be 1-1000, not {v}"))
+                                CliError::Usage(format!(
+                                    "post_limit must be 1-{MAX_POST_LIMIT}, not {v}"
+                                ))
                             })?,
                     ),
                 }

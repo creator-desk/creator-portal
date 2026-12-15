@@ -347,18 +347,32 @@ pub fn safe_name(s: &str) -> String {
 /// new build, whose first keychain read raises a dialog, from the one a
 /// person already allowed.
 pub fn cdhash(program: &Path) -> Option<String> {
+    read_cdhash(program).ok().flatten()
+}
+
+/// How long `codesign` may take to read a binary's signature.
+pub const CDHASH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// [`cdhash`], telling "no signature" (`Ok(None)`) from a read that did not
+/// finish (a stalled volume) or could not start: `Err`, never a wait past
+/// [`CDHASH_TIMEOUT`].
+pub fn read_cdhash(program: &Path) -> Result<Option<String>, String> {
     if !cfg!(target_os = "macos") {
-        return None;
+        return Ok(None);
     }
-    let out = Command::new("/usr/bin/codesign")
-        .args(["-dvvv"])
-        .arg(program)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .find_map(|l| l.strip_prefix("CDHash=").map(str::to_string))
+    let args = vec!["-dvvv".to_string(), program.display().to_string()];
+    match run_raw(Path::new("/usr/bin/codesign"), &args, CDHASH_TIMEOUT) {
+        Raw::Exited { stderr, .. } => Ok(stderr
+            .lines()
+            .find_map(|l| l.strip_prefix("CDHash=").map(str::to_string))),
+        Raw::TimedOut(d) => Err(format!(
+            "codesign gave no answer about {} in {} s",
+            program.display(),
+            d.as_secs()
+        )),
+        Raw::Missing(p) => Err(format!("{p} is not installed")),
+        Raw::CouldNotStart(e) => Err(format!("codesign could not start: {e}")),
+    }
 }
 
 #[cfg(test)]

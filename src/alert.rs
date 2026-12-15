@@ -39,7 +39,7 @@ pub const ALERT_TIMEOUT: Duration = if cfg!(test) {
 
 /// The name the alert command a person allowed is kept under, beside the
 /// platforms' binaries.
-const BINARY_KEY: &str = "alert_command";
+pub(crate) const BINARY_KEY: &str = "alert_command";
 
 /// The most of a tool's own message an alert quotes.
 const DETAIL_CHARS: usize = 300;
@@ -183,6 +183,44 @@ fn approved_as(path: &Path, lead: &[String]) -> String {
     serde_json::to_string(&all).expect("strings serialize")
 }
 
+/// Whether a scheduled run may call the program of a command setting.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Approval {
+    /// The setting is empty.
+    NotSet,
+    Allowed(PathBuf),
+    /// Its program is not on the PATH.
+    NotInstalled(String),
+    /// This build, with these arguments, has not run at the screen.
+    NotAllowed(String),
+    /// The store could not say.
+    Unreadable(String),
+}
+
+/// Whether a scheduled run may call `cmd`, the setting kept under `key`.
+pub(crate) fn approval(cmd: &[String], key: &str, store: &Store) -> Approval {
+    let Some((program, lead)) = cmd.split_first() else {
+        return Approval::NotSet;
+    };
+    let Some(path) = runner::resolve(program) else {
+        return Approval::NotInstalled(format!("{program} is not installed"));
+    };
+    let hash = match runner::read_cdhash(&path) {
+        Ok(h) => h,
+        Err(e) => return Approval::Unreadable(e),
+    };
+    match store.accepted_binary(key) {
+        Err(e) => Approval::Unreadable(e.to_string()),
+        Ok(Some((c, kept))) if c == approved_as(&path, lead) && kept == hash => {
+            Approval::Allowed(path)
+        }
+        Ok(_) => Approval::NotAllowed(format!(
+            "this {key} (this build of {program}, with these arguments) has not run here at the \
+             screen yet; its first keychain read may ask for permission"
+        )),
+    }
+}
+
 /// The program of `cmd`, the setting kept under `key`, that a scheduled
 /// run may call: none when it is not set, and the reason when it may not
 /// be called (`allow_with` is the command that allows it at the screen).
@@ -192,30 +230,20 @@ pub(crate) fn allowed(
     allow_with: &str,
     store: &Store,
 ) -> Result<Option<PathBuf>, String> {
-    let Some((program, lead)) = cmd.split_first() else {
-        return Ok(None);
-    };
-    let path = runner::resolve(program).ok_or_else(|| format!("{program} is not installed"))?;
-    let allowed = store.accepted_binary(key).map_err(|e| e.to_string())?;
-    match allowed {
-        Some((c, hash)) if c == approved_as(&path, lead) && hash == runner::cdhash(&path) => {
-            Ok(Some(path))
-        }
-        _ => Err(format!(
-            "this {key} (this build of {program}, with these arguments) has not run here at the \
-             screen yet; its first keychain read may ask for permission. Run `{allow_with}` at the screen"
-        )),
+    match approval(cmd, key, store) {
+        Approval::NotSet => Ok(None),
+        Approval::Allowed(path) => Ok(Some(path)),
+        Approval::NotInstalled(why) | Approval::Unreadable(why) => Err(why),
+        Approval::NotAllowed(why) => Err(format!("{why}. Run `{allow_with}` at the screen")),
     }
 }
 
+/// The command that allows the alert tool at the screen.
+pub(crate) const ALLOW_WITH: &str = "creator-portal alert";
+
 /// The alert tool a scheduled run may call.
 fn unattended(cfg: &Config, store: &Store) -> Result<Option<PathBuf>, String> {
-    allowed(
-        &cfg.alert_command,
-        BINARY_KEY,
-        "creator-portal alert",
-        store,
-    )
+    allowed(&cfg.alert_command, BINARY_KEY, ALLOW_WITH, store)
 }
 
 /// What the alerts last told through this `alert_command`, and why a

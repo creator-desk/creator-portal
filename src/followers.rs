@@ -33,8 +33,8 @@ use crate::store::{hour_of, Store};
 pub const DEFAULT_HOUR: u8 = 20;
 
 /// The name the allowed command is kept under, beside the platforms'.
-const KEY: &str = "followers_command";
-const ALLOW_WITH: &str = "creator-portal followers --send";
+pub(crate) const KEY: &str = "followers_command";
+pub(crate) const ALLOW_WITH: &str = "creator-portal followers --send";
 
 /// Which day the card last went (or had nothing to say), through which
 /// command, and the last attempt.

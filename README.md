@@ -368,7 +368,8 @@ card cannot be written to the data directory.
 ### Health
 
 A pill in every page's bar says whether the background jobs run: "Jobs
-healthy", or how many need attention and how many stops are open. It
+healthy", or how many need attention, how many stops are open and how
+many warnings stand. It
 opens the Health card. `creator-portal health` (and `/api/health`) gives
 the same.
 
@@ -387,23 +388,41 @@ the same.
 - **Open stops.** The posting scheduler's (`stopped` in its
   `scheduler_state` file, by scope; the scope `notify` is its own alerts), the community watcher's (`watcher_state`), and
   the portal's own: a platform in a stopped state (an app blocked, a
-  sign-in to renew), the Website read waiting on its token, and an
-  Amazon Associates sign-in.
+  sign-in to renew), the Website read waiting on its token, an
+  Amazon Associates sign-in, and an `alert_command` or
+  `followers_command` that scheduled runs leave alone: because this build
+  of it has not had an interactive run yet (after an upgrade, say), which
+  an interactive `creator-portal alert` or `creator-portal followers --send`
+  clears, or because its program is not installed.
+- **Warnings.** A platform whose last good read gave nine tenths of
+  `post_limit` posts or more: past the limit its oldest posts are no
+  longer read and their counts stop. At the limit it is an open stop.
+  Both name `creator-portal config set post_limit` with twice the limit,
+  at most 1000 (the most it may be; at 1000 they name none). Raising it
+  makes each snapshot ask its tool for more posts, so it is the owner's
+  call. `creator-portal health --json` and `/api/health` list warnings
+  in `warnings`, apart from `stops`, and `ok` does not count them; the
+  pill does.
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
-  start times, two `sysctl` reads for the last wake and start, and a few
-  small files. Nothing it runs can raise a dialog.
+  start times, two `sysctl` reads for the last wake and start, one
+  `codesign -dvvv` for each of `alert_command` and `followers_command`
+  that is set (5 s at most each; one that gives no answer is "could not
+  check"), and a few small files. Nothing it runs can raise a dialog.
 - **Alerts.** A scheduled snapshot and a scheduled upload each check, so
   either one notices the other stopping. Through `alert_command` they
   tell each job that turns red, and each stop no other alert tells (the
   scheduler and the watcher send their own, and the snapshot its
-  platforms'): an Amazon sign-in, and the scheduler's own Slack pause.
+  platforms'): an Amazon sign-in, the scheduler's own Slack pause, a
+  followers command that may not run, and the post limit (a warning once,
+  as "nears a stop"). An alert command that may not run is told by
+  nothing, since it is the alert that stopped; the card says so.
   Each incident is told once and once more when it ends, on the same
   rules as the platforms' alerts (`health-told.json`). A check that could
   not see everything (launchd did not answer, a state file did not read)
   ends nothing, and is never shown as healthy: its line says "Could not
   check everything" and the pill is grey.
 - **On the phone.** The copy carries the line and the names of what is
-  not well, as of the upload. Once that is over two and a half hours old
+  not well (jobs, stops and warnings), as of the upload. Once that is over two and a half hours old
   the pill says "Health as of" its time instead of anything about now,
   since the upload itself may have stopped. On the computer the pill
   checks again every five minutes.
@@ -527,7 +546,7 @@ and no others.
 | Divoom: your level, points, experience and today's missions, and the gallery's running contest with Divoom's announcements | |
 | With `phone_people`: Divoom's People view, each post's comment thread, and the comments waiting for your answer; with `phone_messages`: the message threads | Ids of the people in them |
 | Each design's art at 64 by 64 pixels, when its file is a GIF | Playlists and tunes |
-| Health: its line, and the names of the jobs that need attention and of the open stops, as of the upload | Why each stopped, and the jobs' labels and times |
+| Health: its line, and the names of the jobs that need attention, of the open stops and of the warnings, as of the upload | Why each stopped, and the jobs' labels and times |
 | | Refresh, links and replies |
 
 The line at the top says when the copy was made, and stands out once that
@@ -778,7 +797,7 @@ any later ledger or calendar entry for the post outranks it.
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
-| `health` | Whether the background jobs run and which stops are open (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether all is well |
+| `health` | Whether the background jobs run, which stops are open and which warnings stand (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |

@@ -12,7 +12,8 @@
 //! website and Amazon Associates read.
 //!
 //! Everything here is read: one `launchctl list`, one `ps`, two `sysctl`
-//! reads and a few small files. None of them can raise a dialog.
+//! reads, a `codesign -dvvv` (5 s at most) for each alert or followers
+//! command set, and a few small files. None of them can raise a dialog.
 //!
 //! A scheduled snapshot or upload tells the owner through `alert_command`
 //! when a job turns overdue or down, or a stop appears that no other alert
@@ -27,6 +28,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use pk_cli_core::CliError;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -280,6 +282,14 @@ pub struct Stop {
     /// Whose alert tells it: none when these alerts do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub told_by: Option<String>,
+    /// No alert tells it: the alert command is what stopped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
+    /// Not stopped yet, but will be unless a person acts: a platform whose
+    /// reads near `post_limit`. Such a stop goes in `warnings`, never in
+    /// `stops`.
+    #[serde(skip)]
+    pub warning: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -294,6 +304,10 @@ pub struct Health {
     pub line: String,
     pub jobs: Vec<JobHealth>,
     pub stops: Vec<Stop>,
+    /// What will stop unless a person acts (a platform near `post_limit`).
+    /// Apart from `stops`, and not counted against `ok`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Stop>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awake_since: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -472,6 +486,8 @@ fn scheduler_stops(cfg: &Config, problems: &mut Vec<String>) -> Vec<Stop> {
             key: format!("scheduler:{scope}"),
             source: "scheduler".into(),
             told_by: (scope != SCHEDULER_ALERTS_SCOPE).then(|| "the scheduler's own alert".into()),
+            untold: false,
+            warning: false,
             what: scope,
             why: clip(&why),
             remedy: None,
@@ -495,6 +511,8 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
                     )),
                     remedy: None,
                     told_by: Some("the snapshot's own alert".into()),
+                    untold: false,
+                    warning: false,
                 });
             }
         }
@@ -510,6 +528,8 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
                 why: clip(w.problem.as_deref().unwrap_or(&w.state)),
                 remedy: Some("creator-portal website read".into()),
                 told_by: Some("the snapshot's own alert".into()),
+                untold: false,
+                warning: false,
             });
         }
     }
@@ -529,10 +549,120 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
                 why: clip(a.problem.as_deref().unwrap_or(&a.state)),
                 remedy: a.remedy.clone(),
                 told_by,
+                untold: false,
+                warning: false,
             });
         }
     }
+    out.extend(approval_stops(cfg, store, problems));
+    match limit_stops(cfg, store) {
+        Ok(w) => out.extend(w),
+        Err(e) => problems.push(format!("the posts each platform last gave: {e}")),
+    }
     out
+}
+
+/// A command a scheduled run calls only as allowed at the screen: after an
+/// upgrade changes its build, scheduled runs leave it alone, and nothing
+/// else would say so. Reading it asks no keychain.
+fn approval_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<Stop> {
+    use crate::alert::Approval;
+    let mut out = Vec::new();
+    for (setting, cmd, key, what, allow_with) in [
+        (
+            "alert_command",
+            &cfg.alert_command,
+            crate::alert::BINARY_KEY,
+            "Alerts",
+            crate::alert::ALLOW_WITH,
+        ),
+        (
+            "followers_command",
+            &cfg.followers_command,
+            crate::followers::KEY,
+            "Followers card",
+            crate::followers::ALLOW_WITH,
+        ),
+    ] {
+        let (state, why, remedy) = match crate::alert::approval(cmd, key, store) {
+            Approval::NotSet | Approval::Allowed(_) => continue,
+            Approval::Unreadable(e) => {
+                problems.push(format!("whether {setting} is allowed: {e}"));
+                continue;
+            }
+            // Allowing it at the screen cannot help until it is installed.
+            Approval::NotInstalled(why) => ("missing", why, None),
+            Approval::NotAllowed(why) => ("approval", why, Some(allow_with.to_string())),
+        };
+        // An alert command that may not run cannot tell its own stop.
+        let untold = setting == "alert_command";
+        out.push(Stop {
+            key: format!("{state}:{setting}"),
+            source: "portal".into(),
+            what: what.into(),
+            why: clip(&why),
+            remedy,
+            told_by: None,
+            untold,
+            warning: false,
+        });
+    }
+    out
+}
+
+/// Near `post_limit` (within a tenth of it), a platform's newest posts
+/// soon push its oldest out of the read, and their counts stop: a warning,
+/// and at the limit a stop.
+fn limit_stops(cfg: &Config, store: &Store) -> Result<Vec<Stop>, String> {
+    let limit = cfg.post_limit();
+    let most = config::MAX_POST_LIMIT;
+    let mut out = Vec::new();
+    for p in cfg.platforms() {
+        let gave: Option<i64> = store
+            .conn
+            .query_row(
+                "SELECT posts FROM runs WHERE platform = ?1 AND state = 'ok' AND posts IS NOT NULL
+                 ORDER BY id DESC LIMIT 1",
+                rusqlite::params![p.name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let lim = i64::from(limit);
+        let Some(n) = gave.filter(|n| n * 10 >= lim * 9) else {
+            continue;
+        };
+        let name = crate::alert::display_name(&p.name);
+        let mut why = if n >= lim {
+            format!("its last read gave {n} posts, as many as post_limit allows: posts older than those {limit} are no longer read, and their counts stop")
+        } else {
+            format!("its last read gave {n} posts, near post_limit's {limit}: past {limit}, the oldest posts are no longer read, and their counts stop")
+        };
+        let remedy = (limit < most).then(|| {
+            format!(
+                "creator-portal config set post_limit {}",
+                (limit * 2).min(most)
+            )
+        });
+        if remedy.is_none() {
+            why.push_str(&format!("; post_limit is already at its most, {most}"));
+        }
+        out.push(Stop {
+            key: format!(
+                "limit:{}:{}",
+                p.name,
+                if n >= lim { "reached" } else { "near" }
+            ),
+            source: "portal".into(),
+            what: format!("{name} posts"),
+            why,
+            remedy,
+            told_by: None,
+            untold: false,
+            warning: n < lim,
+        });
+    }
+    Ok(out)
 }
 
 /// Check now.
@@ -566,9 +696,12 @@ pub fn check_with(
             why: clip(&why),
             remedy: None,
             told_by: Some("the watcher's own alert".into()),
+            untold: false,
+            warning: false,
         });
     }
     stops.extend(portal_stops(cfg, store, &mut problems));
+    let (warnings, stops): (Vec<Stop>, Vec<Stop>) = stops.into_iter().partition(|s| s.warning);
     let bad: Vec<String> = jobs
         .iter()
         .filter(|j| j.bad)
@@ -576,15 +709,25 @@ pub fn check_with(
         .collect();
     // A check that could not see everything is never a clean bill.
     let partial = !problems.is_empty();
-    let mut line = match (bad.is_empty(), stops.len()) {
-        (true, 0) if partial => "Could not check everything".to_string(),
-        (true, 0) => "All jobs healthy".to_string(),
-        (true, n) if partial => stops_words(n, &stops),
-        (true, n) => format!("All jobs running; {}", stops_words(n, &stops)),
-        (false, 0) => bad.join(", "),
-        (false, n) => format!("{}; {}", bad.join(", "), stops_words(n, &stops)),
+    let open: Vec<&Stop> = stops.iter().collect();
+    let warned: Vec<&Stop> = warnings.iter().collect();
+    let mut parts = Vec::new();
+    if !bad.is_empty() {
+        parts.push(bad.join(", "));
+    }
+    if !open.is_empty() {
+        parts.push(stops_words(&open));
+    }
+    if !warned.is_empty() {
+        parts.push(warning_words(&warned));
+    }
+    let mut line = match (parts.is_empty(), bad.is_empty()) {
+        (true, _) if partial => "Could not check everything".to_string(),
+        (true, _) => "All jobs healthy".to_string(),
+        (false, true) if !partial => format!("All jobs running; {}", parts.join("; ")),
+        (false, _) => parts.join("; "),
     };
-    if partial && !(bad.is_empty() && stops.is_empty()) {
+    if partial && !parts.is_empty() {
         line.push_str("; could not check everything");
     }
     Health {
@@ -594,6 +737,7 @@ pub fn check_with(
         line,
         jobs,
         stops,
+        warnings,
         awake_since: l.awake_since.map(store::stamp),
         problems,
     }
@@ -620,10 +764,17 @@ fn state_words(state: &str) -> &str {
     }
 }
 
-fn stops_words(n: usize, stops: &[Stop]) -> String {
+fn stops_words(stops: &[&Stop]) -> String {
     match stops {
         [one] => format!("1 open stop ({})", one.what),
-        _ => format!("{n} open stops"),
+        _ => format!("{} open stops", stops.len()),
+    }
+}
+
+fn warning_words(warned: &[&Stop]) -> String {
+    match warned {
+        [one] => format!("1 warning ({})", one.what),
+        _ => format!("{} warnings", warned.len()),
     }
 }
 
@@ -669,15 +820,21 @@ pub fn incidents(h: &Health) -> BTreeMap<String, String> {
             ),
         );
     }
-    for s in h.stops.iter().filter(|s| s.told_by.is_none()) {
+    for s in h
+        .stops
+        .iter()
+        .chain(&h.warnings)
+        .filter(|s| s.told_by.is_none() && !s.untold)
+    {
         let remedy = s
             .remedy
             .as_ref()
             .map(|r| format!(". At the screen: `{r}`"))
             .unwrap_or_default();
+        let verb = if s.warning { "nears a stop" } else { "stopped" };
         out.insert(
             s.key.clone(),
-            format!("{} stopped: {}{remedy}", s.what, s.why),
+            format!("{} {verb}: {}{remedy}", s.what, s.why),
         );
     }
     out
@@ -849,12 +1006,13 @@ pub fn phone_copy(h: &Health) -> Value {
         .filter(|j| j.bad)
         .map(|j| format!("{} {}", j.name, state_words(&j.state)))
         .collect();
-    let stops: Vec<String> = h
-        .stops
-        .iter()
-        .map(|s| format!("{} ({})", s.what, source_words(&s.source)))
-        .collect();
-    json!({"ok": h.ok, "partial": h.partial, "line": h.line, "checked_at": h.checked_at, "jobs": jobs, "stops": stops})
+    let words = |list: &[Stop]| -> Vec<String> {
+        list.iter()
+            .map(|s| format!("{} ({})", s.what, source_words(&s.source)))
+            .collect()
+    };
+    json!({"ok": h.ok, "partial": h.partial, "line": h.line, "checked_at": h.checked_at, "jobs": jobs,
+           "stops": words(&h.stops), "warnings": words(&h.warnings)})
 }
 
 /// For `/api/health` and `creator-portal health`.
@@ -1192,5 +1350,148 @@ mod tests {
         assert_eq!(sent(), 3);
         assert!(run(&up).is_none());
         assert_eq!(sent(), 3);
+    }
+
+    fn ran(store: &Store, platform: &str, posts: i64) {
+        store
+            .record_run(&crate::store::RunRecord {
+                platform: platform.into(),
+                hour: "2026-12-10T12:00:00Z".into(),
+                started_at: "2026-12-10T12:07:00Z".into(),
+                finished_at: "2026-12-10T12:07:30Z".into(),
+                state: "ok".into(),
+                detail: None,
+                cli_version: None,
+                mode: None,
+                posts: Some(posts),
+                scheduled: true,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_platform_near_its_post_limit_is_a_warning_and_at_it_a_stop() {
+        let d = temp();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let cfg = Config::default();
+        let limit = i64::from(cfg.post_limit());
+        let check =
+            |cfg: &Config| check_with(cfg, &store, &[], &Launchd::default(), Timestamp::now());
+
+        ran(&store, "divoom", limit * 9 / 10 - 1);
+        let h = check(&cfg);
+        assert!(h.ok && h.warnings.is_empty(), "{:?}", h.warnings);
+
+        ran(&store, "divoom", limit * 9 / 10);
+        let h = check(&cfg);
+        assert!(h.ok, "a warning is not a stop");
+        assert!(h.stops.is_empty());
+        let keys: Vec<&str> = h.warnings.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["limit:divoom:near"]);
+        assert_eq!(h.warnings[0].what, "Divoom posts");
+        let fix = format!("creator-portal config set post_limit {}", limit * 2);
+        assert_eq!(h.warnings[0].remedy.as_deref(), Some(fix.as_str()));
+        assert_eq!(h.line, "All jobs running; 1 warning (Divoom posts)");
+        let v = serde_json::to_value(&h).unwrap();
+        assert_eq!(v["stops"], json!([]), "a v1 reader sees no stop");
+        assert!(v["warnings"][0].get("warning").is_none());
+        let inc = incidents(&h);
+        assert!(
+            inc["limit:divoom:near"].starts_with("Divoom posts nears a stop: its last read gave"),
+            "{inc:?}"
+        );
+        let phone = phone_copy(&h);
+        assert_eq!(phone["stops"], json!([]));
+        assert_eq!(phone["warnings"], json!(["Divoom posts (portal snapshot)"]));
+
+        ran(&store, "divoom", limit);
+        let h = check(&cfg);
+        assert!(!h.ok && h.warnings.is_empty());
+        assert_eq!(h.stops.len(), 1);
+        assert_eq!(h.stops[0].key, "limit:divoom:reached");
+        assert_eq!(h.line, "All jobs running; 1 open stop (Divoom posts)");
+
+        // The remedy never names more than config set allows.
+        let most = config::MAX_POST_LIMIT;
+        let mut high = Config::default();
+        high.set("post_limit", &(most * 3 / 5).to_string()).unwrap();
+        ran(&store, "divoom", i64::from(most * 3 / 5));
+        let h = check(&high);
+        let fix = format!("creator-portal config set post_limit {most}");
+        assert_eq!(h.stops[0].remedy.as_deref(), Some(fix.as_str()));
+        high.set("post_limit", &most.to_string()).unwrap();
+        ran(&store, "divoom", i64::from(most));
+        let h = check(&high);
+        assert_eq!(h.stops[0].remedy, None);
+        assert!(h.stops[0]
+            .why
+            .ends_with(&format!("already at its most, {most}")));
+
+        // A higher limit clears it.
+        ran(&store, "divoom", limit);
+        let mut higher = Config::default();
+        higher.set("post_limit", &(limit * 2).to_string()).unwrap();
+        let h = check(&higher);
+        assert!(h.ok && h.warnings.is_empty(), "{:?}", h.stops);
+    }
+
+    #[test]
+    fn an_alert_or_followers_command_not_allowed_at_the_screen_is_a_stop() {
+        let d = temp();
+        let store = Store::open(&d.path().join("data")).unwrap();
+        let tool = d.path().join("notify");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = Config::default();
+        cfg.set("alert_command", &tool.display().to_string())
+            .unwrap();
+        cfg.set("followers_command", &tool.display().to_string())
+            .unwrap();
+        let check =
+            |cfg: &Config| check_with(cfg, &store, &[], &Launchd::default(), Timestamp::now());
+
+        let h = check(&cfg);
+        let keys: Vec<&str> = h.stops.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["approval:alert_command", "approval:followers_command"]
+        );
+        let alert = &h.stops[0];
+        assert_eq!(alert.remedy.as_deref(), Some("creator-portal alert"));
+        assert!(alert.untold && alert.told_by.is_none());
+        let why =
+            "has not run here at the screen yet; its first keychain read may ask for permission";
+        assert!(alert.why.ends_with(why), "{}", alert.why);
+        let followers = &h.stops[1];
+        assert!(!followers.untold);
+        assert!(followers.why.ends_with(why), "{}", followers.why);
+        assert_eq!(
+            followers.remedy.as_deref(),
+            Some("creator-portal followers --send")
+        );
+        assert_eq!(
+            incidents(&h).keys().collect::<Vec<_>>(),
+            ["approval:followers_command"]
+        );
+
+        crate::alert::send_now(&cfg, &store, "a test").unwrap();
+        let h = check(&cfg);
+        let keys: Vec<&str> = h.stops.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["approval:followers_command"]);
+
+        // A program that is not installed is not a missing approval: no
+        // command at the screen clears it.
+        let mut gone = Config::default();
+        gone.set("followers_command", "example-not-installed-9000")
+            .unwrap();
+        let h = check(&gone);
+        assert_eq!(h.stops.len(), 1);
+        assert_eq!(h.stops[0].key, "missing:followers_command");
+        assert_eq!(h.stops[0].remedy, None);
+        assert_eq!(
+            h.stops[0].why,
+            "example-not-installed-9000 is not installed"
+        );
     }
 }
