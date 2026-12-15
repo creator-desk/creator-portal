@@ -114,7 +114,7 @@ Nothing is uploaded unless you set it up (README, "On your phone").
 
 ## The hourly snapshot
 
-The scheduled job runs with nobody at the screen, so it calls no tool in a
+The scheduled job calls no tool in a
 way that could raise a Keychain dialog.
 
 - **A new build of a platform's tool**, one that has not run here before
@@ -125,13 +125,13 @@ way that could raise a Keychain dialog.
   itself by the same code signature as the binary found, does the job
   accept it and read the platform. An answer that names no build, or a
   binary whose signature cannot be read, is not taken. Any other answer, or
-  none in 30 seconds, holds the platform until a run at the screen. A tool
+  none in 30 seconds, holds the platform until an interactive run. A tool
   that refuses the profile (missing, unknown, or too old for `--profile`) has
   read no key and is not held: the platform shows as "Profile to set", and
   the next run that is due asks again the same way.
 - **A call that runs out of time** holds its platform the same way.
-- **The alert and followers commands** are called only as they last ran at
-  the screen (below).
+- **The alert and followers commands** are called only as they last ran
+  interactively (below).
 
 ## Alerts
 
@@ -149,9 +149,9 @@ Nothing is sent unless you set `alert_command` (README, "Alerts").
   data directory that is removed after the call. One left by a call that
   never returned is removed by the next card's call. Where it goes from there,
   a Slack channel say, is that program's doing.
-- **When.** Only from a scheduled run, and at most once per run. A run at
-  the screen sends nothing.
-- **No dialog.** The command is called only as it last ran at the screen
+- **When.** Only from a scheduled run, and at most once per run. An
+  interactive run sends nothing.
+- **No dialog.** The command is called only as it last ran interactively
   with `creator-portal alert`: the same binary, by path and code
   signature, and the same arguments. A call that runs out of time (30
   seconds) loses that permission.
