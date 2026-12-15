@@ -235,7 +235,7 @@ pub fn configured(cfg: &Config) -> Option<&str> {
     cfg.affiliate_profile.as_deref().filter(|p| !p.is_empty())
 }
 
-fn program(cfg: &Config) -> &str {
+pub(crate) fn program(cfg: &Config) -> &str {
     cfg.affiliate_program.as_deref().unwrap_or(DEFAULT_PROGRAM)
 }
 

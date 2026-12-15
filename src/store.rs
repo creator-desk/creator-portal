@@ -329,6 +329,18 @@ impl Store {
             .map_err(sql)
     }
 
+    /// When `platform`'s last good run ended.
+    pub fn last_ok(&self, platform: &str) -> Result<Option<String>, CliError> {
+        self.conn
+            .query_row(
+                "SELECT finished_at FROM runs WHERE platform = ?1 AND state = 'ok' ORDER BY id DESC LIMIT 1",
+                params![platform],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql)
+    }
+
     /// The ids of the accounts stored for `platform`; not the empty one a
     /// tool that names none is stored under.
     pub fn account_ids(&self, platform: &str) -> Result<HashSet<String>, CliError> {
