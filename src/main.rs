@@ -1199,7 +1199,16 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                         .map_or("told by these alerts".to_string(), |t| {
                             format!("told by {t}")
                         });
-                    println!("stop: {} ({}): {} [{told}]", s.what, s.source, s.why);
+                    let kind = if s.warning { "warning" } else { "stop" };
+                    let remedy = s
+                        .remedy
+                        .as_deref()
+                        .map(|r| format!(". At the screen: `{r}`"))
+                        .unwrap_or_default();
+                    println!(
+                        "{kind}: {} ({}): {}{remedy} [{told}]",
+                        s.what, s.source, s.why
+                    );
                 }
                 for p in &h.problems {
                     eprintln!("could not check: {p}");

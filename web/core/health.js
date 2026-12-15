@@ -42,10 +42,14 @@ export function summary(v, now = Date.now()) {
   if (PHONE && now - Date.parse(v.checked_at) > PHONE_STALE_MS) return { tone: "neutral", words: `Health as of ${when(v.checked_at)}`, stale: true };
   if (v.ok) return { tone: "good", words: "Jobs healthy" };
   const red = PHONE ? (v.jobs || []).length : (v.jobs || []).filter((j) => j.bad).length;
-  const stops = (v.stops || []).length;
+  // The phone copy lists warnings apart; the API marks each stop.
+  const all = v.stops || [];
+  const stops = PHONE ? all.length : all.filter((s) => !s.warning).length;
+  const warned = PHONE ? (v.warnings || []).length : all.filter((s) => s.warning).length;
   const parts = [];
   if (red) parts.push(`${red} job${red === 1 ? "" : "s"} need${red === 1 ? "s" : ""} attention`);
   if (stops) parts.push(`${stops} stop${stops === 1 ? "" : "s"}`);
+  if (warned) parts.push(`${warned} warning${warned === 1 ? "" : "s"}`);
   if (!parts.length && v.partial) return { tone: "neutral", words: "Could not check" };
   return { tone: red ? "critical" : "warning", words: parts.join(", ") || "Not healthy" };
 }
@@ -60,6 +64,7 @@ export function healthCard(v) {
   if (PHONE) {
     if (v.jobs?.length) body.append(h("h3", {}, "Jobs"), h("ul", { class: "cp-health-list" }, v.jobs.map((j) => h("li", {}, j))));
     if (v.stops?.length) body.append(h("h3", {}, "Open stops"), h("ul", { class: "cp-health-list" }, v.stops.map((s) => h("li", {}, s))));
+    if (v.warnings?.length) body.append(h("h3", {}, "Warnings"), h("ul", { class: "cp-health-list" }, v.warnings.map((s) => h("li", {}, s))));
     body.append(h("p", { class: "cp-muted" }, "As of the last upload. The Mac's portal has the details."));
     return body;
   }
@@ -71,28 +76,33 @@ export function healthCard(v) {
     h("h3", {}, "Jobs"),
     rows.length ? dataTable(["Job", "State", "Last run", "Last exit"], rows, { text: [1, 2] }) : h("p", { class: "cp-muted" }, "No launchd job to watch: install the portal's schedule, or set health_jobs."),
   );
+  const open = (v.stops || []).filter((s) => !s.warning);
+  const warned = (v.stops || []).filter((s) => s.warning);
   body.append(h("h3", {}, "Open stops"));
-  if (!v.stops?.length) body.append(h("p", { class: "cp-muted" }, "None."));
-  else
-    body.append(
-      h(
-        "ul",
-        { class: "cp-health-list" },
-        v.stops.map((s) =>
-          h(
-            "li",
-            {},
-            h("strong", {}, s.what),
-            h("span", { class: "cp-muted" }, ` · ${SOURCES[s.source] || s.source}`),
-            h("div", {}, s.why),
-            s.remedy ? h("div", {}, "At the screen: ", h("code", {}, s.remedy)) : null,
-            h("div", { class: "cp-muted" }, s.told_by ? `Told in Slack by ${s.told_by}.` : "Told in Slack by the health alert."),
-          ),
-        ),
-      ),
-    );
+  if (!open.length) body.append(h("p", { class: "cp-muted" }, "None."));
+  else body.append(stopList(open));
+  if (warned.length) body.append(h("h3", {}, "Warnings"), stopList(warned));
   if (v.problems?.length) body.append(h("p", { class: "cp-muted" }, `Could not check: ${v.problems.join("; ")}`));
   return body;
+}
+
+/** Stops (or warnings) as the API gives them, each with its remedy and who tells it. */
+function stopList(stops) {
+  return h(
+    "ul",
+    { class: "cp-health-list" },
+    stops.map((s) =>
+      h(
+        "li",
+        {},
+        h("strong", {}, s.what),
+        h("span", { class: "cp-muted" }, ` · ${SOURCES[s.source] || s.source}`),
+        h("div", {}, s.why),
+        s.remedy ? h("div", {}, "At the screen: ", h("code", {}, s.remedy)) : null,
+        h("div", { class: "cp-muted" }, s.told_by ? `Told in Slack by ${s.told_by}.` : "Told in Slack by the health alert."),
+      ),
+    ),
+  );
 }
 
 /** The pill for a skin's bar: checks on creation and again when opened. */

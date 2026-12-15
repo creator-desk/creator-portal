@@ -368,7 +368,8 @@ card cannot be written to the data directory.
 ### Health
 
 A pill in every page's bar says whether the background jobs run: "Jobs
-healthy", or how many need attention and how many stops are open. It
+healthy", or how many need attention, how many stops are open and how
+many warnings stand. It
 opens the Health card. `creator-portal health` (and `/api/health`) gives
 the same.
 
@@ -387,8 +388,18 @@ the same.
 - **Open stops.** The posting scheduler's (`stopped` in its
   `scheduler_state` file, by scope; the scope `notify` is its own alerts), the community watcher's (`watcher_state`), and
   the portal's own: a platform in a stopped state (an app blocked, a
-  sign-in to renew), the Website read waiting on its token, and an
-  Amazon Associates sign-in.
+  sign-in to renew), the Website read waiting on its token, an
+  Amazon Associates sign-in, and an `alert_command` or
+  `followers_command` that scheduled runs leave alone because this build
+  of it has not run at the screen yet (after an upgrade, say). Each names
+  the command that clears it at the screen: `creator-portal alert` or
+  `creator-portal followers --send`.
+- **Warnings.** A platform whose last good read gave nine tenths of
+  `post_limit` posts or more: past the limit its oldest posts are no
+  longer read and their counts stop. At the limit it is an open stop.
+  Both name `creator-portal config set post_limit` with twice the limit;
+  raising it makes each snapshot ask its tool for more posts, so it is
+  the owner's call.
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
   start times, two `sysctl` reads for the last wake and start, and a few
   small files. Nothing it runs can raise a dialog.
@@ -396,14 +407,17 @@ the same.
   either one notices the other stopping. Through `alert_command` they
   tell each job that turns red, and each stop no other alert tells (the
   scheduler and the watcher send their own, and the snapshot its
-  platforms'): an Amazon sign-in, and the scheduler's own Slack pause.
+  platforms'): an Amazon sign-in, the scheduler's own Slack pause, a
+  followers command not yet allowed, and the post limit. An alert command
+  not yet allowed is told by nothing, since it is the alert that stopped;
+  the card shows it.
   Each incident is told once and once more when it ends, on the same
   rules as the platforms' alerts (`health-told.json`). A check that could
   not see everything (launchd did not answer, a state file did not read)
   ends nothing, and is never shown as healthy: its line says "Could not
   check everything" and the pill is grey.
 - **On the phone.** The copy carries the line and the names of what is
-  not well, as of the upload. Once that is over two and a half hours old
+  not well (jobs, stops and warnings), as of the upload. Once that is over two and a half hours old
   the pill says "Health as of" its time instead of anything about now,
   since the upload itself may have stopped. On the computer the pill
   checks again every five minutes.
@@ -527,7 +541,7 @@ and no others.
 | Divoom: your level, points, experience and today's missions, and the gallery's running contest with Divoom's announcements | |
 | With `phone_people`: Divoom's People view, each post's comment thread, and the comments waiting for your answer; with `phone_messages`: the message threads | Ids of the people in them |
 | Each design's art at 64 by 64 pixels, when its file is a GIF | Playlists and tunes |
-| Health: its line, and the names of the jobs that need attention and of the open stops, as of the upload | Why each stopped, and the jobs' labels and times |
+| Health: its line, and the names of the jobs that need attention, of the open stops and of the warnings, as of the upload | Why each stopped, and the jobs' labels and times |
 | | Refresh, links and replies |
 
 The line at the top says when the copy was made, and stands out once that

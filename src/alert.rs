@@ -208,14 +208,12 @@ pub(crate) fn allowed(
     }
 }
 
+/// The command that allows the alert tool at the screen.
+pub(crate) const ALLOW_WITH: &str = "creator-portal alert";
+
 /// The alert tool a scheduled run may call.
-fn unattended(cfg: &Config, store: &Store) -> Result<Option<PathBuf>, String> {
-    allowed(
-        &cfg.alert_command,
-        BINARY_KEY,
-        "creator-portal alert",
-        store,
-    )
+pub(crate) fn unattended(cfg: &Config, store: &Store) -> Result<Option<PathBuf>, String> {
+    allowed(&cfg.alert_command, BINARY_KEY, ALLOW_WITH, store)
 }
 
 /// What the alerts last told through this `alert_command`, and why a
