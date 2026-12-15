@@ -229,6 +229,54 @@ pub fn hour_of(t: jiff::Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:00:00Z").to_string()
 }
 
+/// The daily backup's file name for the (UTC) day of `t`.
+pub fn daily_name(t: jiff::Timestamp) -> String {
+    t.strftime("portal-%Y-%m-%d.db").to_string()
+}
+
+/// Whether a file name is a daily backup's: `portal-YYYY-MM-DD.db`.
+pub fn is_daily(name: &str) -> bool {
+    name.strip_prefix("portal-")
+        .and_then(|n| n.strip_suffix(".db"))
+        .is_some_and(|d| d.len() == 10 && d.parse::<jiff::civil::Date>().is_ok())
+}
+
+/// The daily backups in `data`, the oldest first.
+pub fn daily_backups(data: &Path) -> Vec<PathBuf> {
+    let mut daily: Vec<PathBuf> = std::fs::read_dir(paths::backups(data))
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    daily.retain(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(is_daily));
+    daily.sort();
+    daily
+}
+
+/// How many copies made by hand stay, and how many daily ones that a
+/// restore put aside.
+const KEEP_OTHERS: usize = 5;
+
+/// The name a copy of `kind` made now gets; it sorts by time.
+pub fn label(kind: &str) -> String {
+    format!("{kind}-{}", now().replace(':', ""))
+}
+
+/// Remove all but the newest [`KEEP_OTHERS`] of `portal-<kind>-<time>.db`.
+pub fn prune(data: &Path, kind: &str) {
+    let start = format!("portal-{kind}-");
+    let mut all: Vec<PathBuf> = std::fs::read_dir(paths::backups(data))
+        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    all.retain(|p| {
+        let name = p.file_name().and_then(|n| n.to_str());
+        name.is_some_and(|n| n.starts_with(&start) && n.ends_with(".db"))
+    });
+    all.sort();
+    let extra = all.len().saturating_sub(KEEP_OTHERS);
+    for p in all.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 impl Store {
     /// Open (and create or migrate) the store in `dir`.
     pub fn open(dir: &Path) -> Result<Self, CliError> {
@@ -293,21 +341,12 @@ impl Store {
     /// Today's backup when there is none yet, keeping the newest
     /// [`KEEP_BACKUPS`] daily ones. `None` when today's already exists.
     pub fn daily_backup(&self) -> Result<Option<PathBuf>, CliError> {
-        let today = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
-        let dir = paths::backups(&self.dir);
-        if dir.join(format!("portal-{today}.db")).exists() {
+        let now = jiff::Timestamp::now();
+        if paths::backups(&self.dir).join(daily_name(now)).exists() {
             return Ok(None);
         }
-        let made = self.copy_to(&today)?;
-        let mut daily: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect())
-            .unwrap_or_default();
-        daily.retain(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.len() == "portal-YYYY-MM-DD.db".len() && n.starts_with("portal-20")
-            })
-        });
-        daily.sort();
+        let made = self.copy_to(&now.strftime("%Y-%m-%d").to_string())?;
+        let mut daily = daily_backups(&self.dir);
         while daily.len() > KEEP_BACKUPS {
             let _ = std::fs::remove_file(daily.remove(0));
         }
@@ -1067,6 +1106,22 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(ids, ["42"]);
+    }
+
+    #[test]
+    fn the_newest_few_copies_of_a_kind_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        for n in 1..=7 {
+            s.copy_to(&format!("manual-{n}")).unwrap();
+        }
+        s.copy_to("before-restore-1").unwrap();
+        s.daily_backup().unwrap();
+        prune(d.path(), "manual");
+        let there = |n: &str| paths::backups(d.path()).join(n).exists();
+        assert!(!there("portal-manual-2.db") && there("portal-manual-3.db"));
+        assert!(there("portal-before-restore-1.db"));
+        assert_eq!(daily_backups(d.path()).len(), 1);
     }
 
     #[test]

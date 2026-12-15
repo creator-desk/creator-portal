@@ -21,6 +21,7 @@ mod inbox;
 mod kept;
 mod messages;
 mod notice;
+mod offsite;
 mod paths;
 mod people;
 mod phone;
@@ -183,12 +184,15 @@ enum Command {
         #[arg(long)]
         send: bool,
     },
-    /// Copy the snapshot store to the backups folder now.
-    Backup,
+    /// Copy the snapshot store to the backups folder now; the copy on your
+    /// Drive; putting one back.
+    Backup(BackupArgs),
     /// The hourly snapshot job (launchd).
     #[command(subcommand)]
     Schedule(ScheduleCmd),
-    /// Make the read-only copy a phone shows and upload it to your Drive.
+    /// Make the read-only copy a phone shows and upload it to your Drive;
+    /// with `backup_drive` set, the store's newest daily backup too (its
+    /// failure is a warning, and Health's to tell).
     Publish(PublishArgs),
     /// The Google sign-in and folder the phone copy is uploaded with.
     Drive(pk_cli_drive::google::DriveArgs),
@@ -327,6 +331,46 @@ struct ReplyArgs {
     /// Send without asking (required when not interactive).
     #[arg(long)]
     force: bool,
+}
+
+#[derive(clap::Args, Debug)]
+struct BackupArgs {
+    #[command(subcommand)]
+    cmd: Option<BackupCmd>,
+}
+
+#[derive(Subcommand, Debug)]
+enum BackupCmd {
+    /// The newest daily backup here, and the last good copy on your Drive.
+    Status,
+    /// Upload the newest daily backup to `backup_drive` now, unless it is
+    /// there. The hourly upload (`publish schedule install`) does the same.
+    Upload {
+        /// Go on in a folder that holds copies this store did not make. The
+        /// oldest of them go as new ones come.
+        #[arg(long)]
+        adopt: bool,
+    },
+    /// Put a backup in place of the store. The store as it was is kept in
+    /// the backups folder first.
+    #[command(group(clap::ArgGroup::new("from").required(true)))]
+    Restore {
+        /// A backup on this computer, gzipped or not.
+        #[arg(group = "from")]
+        file: Option<std::path::PathBuf>,
+        /// The newest copy in `backup_drive`.
+        #[arg(long, group = "from")]
+        drive: bool,
+        /// With --drive, the copy of this day (UTC) instead.
+        #[arg(long, value_name = "YYYY-MM-DD", requires = "drive")]
+        day: Option<jiff::civil::Date>,
+        /// Fetch and check it, say what it holds, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(clap::Args, Debug)]
@@ -1102,9 +1146,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             );
             Ok(())
         }
-        Command::Backup => {
+        Command::Backup(BackupArgs { cmd: Some(cmd) }) => backup_cmd(cli, cmd),
+        Command::Backup(BackupArgs { cmd: None }) => {
             let store = open_store()?;
-            let p = store.copy_to("manual")?;
+            // Named by the second: an older one is never taken for it.
+            let p = store.copy_to(&store::label("manual"))?;
+            store::prune(&store.dir, "manual");
             output::emit(
                 json_mode,
                 "creator-portal-backup",
@@ -1240,6 +1287,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                         "{kind}: {} ({}): {}{remedy} [{told}]",
                         s.what, s.source, s.why
                     );
+                }
+                if let Some((at, f)) = h
+                    .backup
+                    .as_ref()
+                    .and_then(|b| b.last_ok.as_ref().zip(b.file.as_ref()))
+                {
+                    println!("copy off this Mac: {f}, checked at {at}");
                 }
                 for p in &h.problems {
                     eprintln!("could not check: {p}");
@@ -1453,6 +1507,106 @@ fn schedule_cmd(cli: &Cli, job: &schedule::Job, cmd: &ScheduleCmd) -> Result<(),
     Ok(())
 }
 
+fn backup_cmd(cli: &Cli, cmd: &BackupCmd) -> Result<(), CliError> {
+    let cfg = config::load(cli.config.as_deref())?;
+    let data = paths::ensure_data_dir()?;
+    let said = |schema: &str, c: &offsite::Copied| {
+        let here = store::daily_backups(&data).pop();
+        let mut doc = to_value(c);
+        doc["backup_drive"] = json!(cfg.backup_drive);
+        doc["newest_here"] = json!(here.as_ref().map(|p| p.display().to_string()));
+        output::emit(cli.common.json, schema, doc, |_| {
+            match &here {
+                Some(p) => println!("newest daily backup here: {}", p.display()),
+                None => println!("no daily backup here yet"),
+            }
+            match (&cfg.backup_drive, &c.file, &c.last_ok) {
+                (None, ..) => println!("no copy off this computer: backup_drive is not set"),
+                (_, Some(f), Some(at)) => println!(
+                    "on Drive: {f}, {} KB, its md5 checked at {at}",
+                    c.bytes.unwrap_or(0).div_ceil(1024)
+                ),
+                _ => println!("no copy on Drive yet"),
+            }
+            if let (Some(why), Some(at)) = (&c.problem, &c.last_try) {
+                println!("not uploaded at {at}: {why}");
+            }
+        })
+    };
+    match cmd {
+        BackupCmd::Status => {
+            said("creator-portal-backup-status", &offsite::status(&data));
+            Ok(())
+        }
+        BackupCmd::Upload { adopt } => {
+            // Bringing the store up makes today's backup when there is none.
+            Store::open(&data)?.daily_backup()?;
+            let done = offsite::upload(&cfg, &data, *adopt, publish::drive)?;
+            said("creator-portal-backup-upload", &done);
+            Ok(())
+        }
+        BackupCmd::Restore {
+            file,
+            day,
+            dry_run,
+            force,
+            ..
+        } => {
+            if !dry_run {
+                confirm::require_confirmable(
+                    *force,
+                    cli.common.interactive(),
+                    "restoring a backup",
+                )?;
+            }
+            let day = day.map(|d| d.to_string());
+            let from = match file {
+                Some(f) => offsite::From::File(f),
+                None => offsite::From::Drive(day.as_deref()),
+            };
+            let ready = offsite::fetch(&cfg, &from, publish::drive)?;
+            let h = &ready.holds;
+            let holds = format!(
+                "{}: {} posts, {} readings, {} to {}",
+                ready.name,
+                h.posts,
+                h.counts,
+                h.first_hour.as_deref().unwrap_or("-"),
+                h.last_hour.as_deref().unwrap_or("-")
+            );
+            let emit = |restored: Option<&offsite::Restored>| {
+                let doc = json!({"from": ready.name, "holds": h, "restored": restored.is_some(),
+                                 "before": restored.and_then(|r| r.before.clone())});
+                output::emit(
+                    cli.common.json,
+                    "creator-portal-backup-restore",
+                    doc,
+                    |_| match restored {
+                        None => println!("whole, and not put back: {holds}"),
+                        Some(r) => {
+                            println!("restored {holds}");
+                            if let Some(b) = &r.before {
+                                println!("the store as it was: {b}");
+                            }
+                        }
+                    },
+                )
+            };
+            if *dry_run {
+                emit(None);
+                return Ok(());
+            }
+            confirm::gate(
+                &cli.common,
+                *force,
+                &format!("Replace the store in {} with {holds}?", data.display()),
+            )?;
+            emit(Some(&offsite::restore(&data, &ready)?));
+            Ok(())
+        }
+    }
+}
+
 fn publish_cmd(cli: &Cli, a: &PublishArgs) -> Result<(), CliError> {
     let cfg = config::load(cli.config.as_deref())?;
     let data = paths::ensure_data_dir()?;
@@ -1491,7 +1645,25 @@ fn publish_cmd(cli: &Cli, a: &PublishArgs) -> Result<(), CliError> {
         }
         (None, None) => {
             let store = Store::open(&data)?;
-            let published = publish::publish(&cfg, &store, &data, a.scheduled);
+            // With only `backup_drive` set, there is no phone copy to make.
+            let published = if cfg.phone_drive.is_none() && cfg.backup_drive.is_some() {
+                Ok(publish::status(&data))
+            } else {
+                publish::publish(&cfg, &store, &data, a.scheduled)
+            };
+            // The store's backup goes by the same job, whatever became of
+            // the phone copy. Its failure is for the Health card, which
+            // gives it a day, not for this command's exit code.
+            if cfg.backup_drive.is_some() {
+                let connect = if a.scheduled {
+                    publish::unwatched
+                } else {
+                    publish::drive
+                };
+                if let Err(e) = offsite::upload(&cfg, &data, false, connect) {
+                    eprintln!("warning: the store's backup was not uploaded: {e}");
+                }
+            }
             // The other hourly job checks the jobs too, so a stopped
             // snapshot is still told. Its words go to the job's log.
             if a.scheduled {

@@ -17,6 +17,7 @@
 | If you set up the Website section: a Cloudflare API token that can only read the one account's analytics | the Keychain, service `piekstra.creator-portal`, account `cloudflare-analytics` |
 | If you set up the phone copy: a Google sign-in for the `drive.file` permission, and the client it uses | a sealed vault of the portal's own, its key in the Keychain |
 | Backups of the store | `backups/` in the data directory (owner-only) |
+| If you set `backup_drive`: which backup was last uploaded, its size, md5 and time, and why the last upload failed | `offsite.json` in the data directory |
 | Which platforms the alerts last told stopped and in which state, the alert command that told them, and the last attempt (its hour, platform names, whether it was sent and why not) | `alerts-told.json` in the data directory |
 | Which background-job incidents and stops the health alerts last told (job labels, and each in a line), and the alert command that told them | `health-told.json` in the data directory |
 | The day the followers card was last sent, the followers command that sent it, and the last attempt (its day, outcome and why it was not sent) | `followers-sent.json` in the data directory |
@@ -111,6 +112,29 @@ Nothing is uploaded unless you set it up (README, "On your phone").
   files, so publish nothing there that you do not trust.
 - **The hourly upload** raises no Keychain dialog: where it would need one,
   it stops.
+
+## The store's copy on Drive
+
+No backup is uploaded unless you set `backup_drive` (README, "A copy off
+this computer").
+
+- **What leaves your computer.** The newest daily backup of the store,
+  whole and gzipped but not encrypted by the portal, to your own Google
+  Drive. That is more than the phone copy: every post and hourly reading,
+  the site's and the Associates' figures day by day, the text of every
+  reply you sent from the portal, each run's outcome with the tool's own
+  message (which can hold a path), and the paths of the tools. It holds no
+  comment, message, commenter or follower: those are in other files, which
+  are not uploaded.
+- **Who can read it.** You, and what is signed in as this app to your
+  account: the portal on your computer, and the phone page for the hour its
+  sign-in lasts. Nothing is uploaded while the folder itself is shared with
+  anyone.
+- **How long.** The newest 7 copies, and 30 days in Drive's trash after.
+- **A restore** takes only a whole store of a schema this version knows, and
+  keeps this computer's own list of the builds that scheduled runs may call,
+  its holds, and every reply tried from it. A backup from elsewhere cannot
+  add a build.
 
 ## The hourly snapshot
 

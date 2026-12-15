@@ -95,6 +95,9 @@ const COMMANDS: &[&[&str]] = &[
     &["release"],
     &["recheck"],
     &["backup"],
+    &["backup", "status"],
+    &["backup", "upload"],
+    &["backup", "restore"],
     &["schedule"],
     &["schedule", "install"],
     &["schedule", "remove"],
@@ -427,6 +430,27 @@ fn a_snapshot_through_a_platform_cli_feeds_every_view() {
         .as_str()
         .unwrap()
         .contains("backups"));
+}
+
+#[test]
+fn a_backup_is_checked_then_restored_only_when_forced() {
+    let e = Env::new();
+    let file = e.json(&["backup"]).1["path"].as_str().unwrap().to_string();
+    let (code, doc) = e.json(&["backup", "restore", &file, "--dry-run"]);
+    assert_eq!((code, &doc["restored"]), (0, &serde_json::json!(false)));
+    assert_eq!(e.json(&["backup", "restore", &file]).0, 6);
+    let (code, doc) = e.json(&["backup", "restore", &file, "--force"]);
+    assert_eq!((code, &doc["restored"]), (0, &serde_json::json!(true)));
+    assert!(doc["before"].as_str().unwrap().contains("before-restore"));
+    e.cmd()
+        .args(["backup", "restore", "--force"])
+        .assert()
+        .code(2);
+    // No folder is set, so nothing is asked of Drive.
+    assert_eq!(e.json(&["backup", "upload"]).0, 2);
+    assert_eq!(e.json(&["backup", "restore", "--drive", "--force"]).0, 2);
+    let (code, doc) = e.json(&["backup", "status"]);
+    assert_eq!((code, &doc["file"]), (0, &serde_json::Value::Null));
 }
 
 #[test]

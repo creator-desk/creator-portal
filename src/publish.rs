@@ -78,7 +78,7 @@ pub fn drive() -> Result<DriveCli, CliError> {
 
 /// The Drive commands for a run nobody is watching: what needs a person (a
 /// Keychain dialog) is an error, and no dialog is raised.
-fn unwatched() -> Result<DriveCli, CliError> {
+pub fn unwatched() -> Result<DriveCli, CliError> {
     let vault = Arc::new(DriveCli::default_vault(APP)?);
     match vault.load_key_quietly()?.failure() {
         Some(e) => Err(e),
@@ -146,7 +146,7 @@ fn publish_with(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use pk_cli_auth::vault::MemoryKeys;
     use pk_cli_config::profile::ProfileName;
@@ -155,14 +155,14 @@ mod tests {
     use std::io::Read;
 
     /// A fake Drive and a signed-in profile, its keys in memory.
-    struct Fake {
-        drive: FakeDrive,
+    pub(crate) struct Fake {
+        pub(crate) drive: FakeDrive,
         dir: tempfile::TempDir,
         keys: Arc<MemoryKeys>,
     }
 
     impl Fake {
-        fn signed_in() -> Fake {
+        pub(crate) fn signed_in() -> Fake {
             let f = Fake {
                 drive: FakeDrive::start(),
                 dir: tempfile::tempdir().unwrap(),
@@ -179,7 +179,7 @@ mod tests {
             f
         }
 
-        fn cli(&self) -> DriveCli {
+        pub(crate) fn cli(&self) -> DriveCli {
             let d = self.dir.path();
             drive_cli(Some(Arc::new(Vault::new(
                 Arc::clone(&self.keys),

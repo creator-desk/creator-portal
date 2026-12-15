@@ -225,7 +225,9 @@ SQLite database it fills once an hour, and nothing else:
 - It runs in WAL mode with one writer at a time.
 - It carries a schema version. Migrations only go forward, and the file is
   copied to `backups/` before each one. It is also copied once a day, and
-  14 copies are kept. `creator-portal backup` makes one now.
+  14 copies are kept. `creator-portal backup` makes one now. Those are on
+  the same disk: [A copy off this computer](#a-copy-off-this-computer) is
+  for the day it fails.
 - A snapshot stores at most one reading per post per hour. A second run in
   the same hour keeps the first reading.
 - Each run records, for each platform, whether it worked, with the tool's
@@ -445,6 +447,10 @@ the same.
   call. `creator-portal health --json` and `/api/health` list warnings
   in `warnings`, apart from `stops`, and `ok` does not count them; the
   pill does.
+- **The copy off this computer.** With `backup_drive` set, the card shows
+  the last good copy on your Drive, and `--json` has it in `backup`. It is a
+  warning until there is a first one, and an open stop once every upload has
+  failed for a day ([A copy off this computer](#a-copy-off-this-computer)).
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
   start times, two `sysctl` reads for the last wake and start, one
   `codesign -dvvv` for each of `alert_command` and `followers_command`
@@ -677,6 +683,61 @@ plain redirect that returns a token good for an hour. Google supports that
 way for older apps and recommends its own script to new ones; this page
 runs no script but its own.
 
+## A copy off this computer
+
+The platforms do not give the history back, and the phone copy cannot
+either: it holds a week of readings. So the store's newest daily backup can
+go to your own Google Drive as well, with the sign-in and the hourly job of
+[the phone copy](#on-your-phone) (steps 1 to 4 there; the copy works with or
+without `phone_drive` set):
+
+```sh
+creator-portal drive folder create "Creator portal backups"     # prints gdrive:portal/<id>
+creator-portal config set backup_drive gdrive:portal/<id>
+creator-portal backup upload                                    # the first copy
+creator-portal publish schedule install                         # hourly, if not yet installed
+```
+
+- The hourly `publish` run uploads each new daily backup, gzipped, then
+  checks that the md5 Drive holds is the file's own. The newest 7 stay; an
+  older one goes to Drive's trash only after the new one is checked.
+- It uploads nothing to a folder that anyone else can open, and no backup
+  that SQLite finds damaged.
+- A folder with copies that this store did not make (a new computer's, before
+  the restore) is left alone, so an empty store never pushes the history out.
+  `backup upload --adopt` goes on there all the same.
+- The Health card says when the last good copy was checked. When every
+  upload has failed for a day it is an open stop, told once by the health
+  alert. `creator-portal backup status` says the same, and why.
+
+### Putting one back
+
+1. Install creator-portal. A backup holds the store alone: the settings
+   (`config.json`), the plan and the platform tools' sign-ins are set up
+   again by hand.
+2. Get the backup back, one of two ways:
+   - Download the newest `portal-<day>.db.gz` from the folder at
+     drive.google.com, then `creator-portal backup restore <file>`. This
+     needs no sign-in in the portal. It takes a file from `backups/` too.
+   - With the Drive sign-in and `backup_drive` set up again (a client of the
+     same Google Cloud project, or Drive hides the files from it):
+     `creator-portal backup restore --drive`, with `--day YYYY-MM-DD` for an
+     older one.
+3. `creator-portal status` shows the history. Run `creator-portal alert` and
+   one `creator-portal snapshot`, so that scheduled runs may call the tools
+   here.
+
+`--dry-run` fetches and checks a backup, says what it holds and changes
+nothing. A restore checks it first too, keeps the store as it was in
+`backups/` (`portal-before-restore-<time>.db`, there until you delete it; a
+damaged store is set aside in the data directory), and replaces it in one step, with the portal open or
+not. Which builds scheduled runs may call, which platforms are held, and
+every reply tried from this computer stay as they were here. The rest is as
+the backup has it: readings and links made after it are gone, and are in the
+copy kept first. After restoring from
+a downloaded file with `backup_drive` set on a new computer, run
+`creator-portal backup upload --adopt` once.
+
 ## Replies, exactly once
 
 Replies are off unless the portal was started with `serve --writes`.
@@ -782,6 +843,7 @@ Settings live in `~/.config/creator-portal/config.json`
 | `playlist_library` | The design library's `designs/playlists.json` (`pixoo-design-playlists/v1`), for each playlist's soundtrack, matched by title |
 | `flow_tool` | The plan tool that measures cuts, as a program and its leading arguments separated by commas (for example `~/plan/venv/bin/python,~/plan/plan.py`); `playlists refresh` runs it with `flow --json --suggest` |
 | `phone_drive` | The Google Drive folder the phone copy goes to, `gdrive:<profile>/<folder id>` |
+| `backup_drive` | The Google Drive folder the store's newest daily backup goes to ([A copy off this computer](#a-copy-off-this-computer)). Unset, no backup leaves this computer |
 | `phone_people` | `on` puts Divoom's people in the phone copy: followers and those you follow by name, who follows back, every kept comment thread, and the comments waiting for your answer, with no one's id. The hourly snapshot then also reads both follow lists, and each post's thread whose count of comments changed (at most 10 a run). Default off |
 | `phone_messages` | `on` puts your newest 10 Divoom message threads in the phone copy (each one's name, time and last message), read by the hourly snapshot. Default off |
 | `alert_command` | The tool a scheduled snapshot tells its stops and returns through, as a program and its leading arguments separated by commas; the message is added as the last argument (see [Alerts](#alerts)) |
@@ -841,7 +903,7 @@ any later ledger or calendar entry for the post outranks it.
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
-| `health` | Whether the background jobs run, which stops are open and which warnings stand (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
+| `health` | Whether the background jobs run, which stops are open, which warnings stand, and the last good copy of the store on your Drive (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |
@@ -856,10 +918,12 @@ any later ledger or calendar entry for the post outranks it.
 | `playlists refresh [--live]` | Measure every cut again with `flow_tool`; with `--live`, also read the account's lists (signs in: run it yourself, never from the hourly job) |
 | `release <platform>` | Lift a hold |
 | `recheck <platform>` | Ask a stopped platform whether it answers again, with one `accounts list`, and clear its stop if it does (see [Health](#health)). `state` is `ok` (it answered), `not_stopped`, `waiting` (rechecked less than five minutes ago; `next_at` says from when) or `busy` (another call on it is running), these last three with `asked` false; else the state it is still stopped in, as `status` names it: `blocked`, `signin`, `missing`, `unavailable`, `timeout`, `failed`, `profile`, `account` or `unverified`. `cleared` lists the platforms whose stop ended |
-| `backup` | Copy the store now |
+| `backup` | Copy the store now, on this computer. The newest 5 made this way stay |
+| `backup status`, `backup upload [--adopt]` | The last good copy on your Drive; upload the newest daily backup now |
+| `backup restore <file>`, `backup restore --drive [--day YYYY-MM-DD]` | Put a backup in place of the store. `--dry-run` only checks it; `--force` does not ask |
 | `schedule install \| remove \| status` | The hourly job |
 | `serve agent install [--port N] \| remove \| status \| restart` | The launchd agent that keeps a read-only server running |
-| `publish` | Make the phone copy and upload it to your Drive. `--out FILE` writes it there instead |
+| `publish` | Make the phone copy and upload it to your Drive, and with `backup_drive` set the store's newest daily backup too. The exit code is the phone copy's; a backup that did not go is a warning here and shows in Health. `--out FILE` writes it there instead |
 | `publish status`, `publish schedule install \| remove \| status` | When it was last uploaded; its own hourly job |
 | `drive login \| status \| logout \| folder …` | The Google sign-in and folder the phone copy is uploaded with |
 | `alert [text]` | Let scheduled runs send their alerts through `alert_command`: this build of the program, with these arguments. The program reads its key, which may ask, and nothing is posted. With a text, that text is posted instead, which is also how a tool with no `auth key` is allowed. In `--json`, `allowed` says scheduled runs may use the command and `sent` whether a message was posted (false without a text). Run it again after changing any argument or updating the program |
@@ -895,7 +959,7 @@ The other parts:
 - **tiny_http.** Already in the family through divoom-64-cli. A
   synchronous server with one thread per request suits one person on
   localhost, and nothing listens beyond 127.0.0.1.
-- **pk-cli-drive**, the family's Google Drive crate, for the phone copy: the
+- **pk-cli-drive**, the family's Google Drive crate, for the phone copy and the store's copy: the
   sign-in, its vault, and an upload that is checked and retried. It is most
   of the portal's dependencies (TLS, HTTP, the keychain). **gif** and
   **flate2** make the copy small.
