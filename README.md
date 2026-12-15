@@ -795,7 +795,7 @@ any later ledger or calendar entry for the post outranks it.
 | `website [--days N]` | The site's visits: per day, by page, by where they came from and by country |
 | `website read` | Read the site's last 30 days now (a new build may ask the keychain once). Exit 3 for `token` or `allow`, 5 when Cloudflare did not answer or answered something else |
 | `affiliate [--days N]` | The Amazon Associates figures over the last N local days (at most 366): totals, per day, by product, Amazon's notices and the latest calls |
-| `health` | Whether the background jobs run and which stops are open (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether all is well |
+| `health` | Whether the background jobs run, which stops are open and which warnings stand (see "Health"). Read-only, no dialogs. Exits 0 either way: `ok` in `--json` says whether no job is red and no stop is open; `warnings` lists what will stop unless you act |
 | `affiliate read` | Read now through `amz-assoc` (three calls, a minimized Chrome window each). Exit 3 when Amazon wants a sign-in (`signin`), 5 for anything else that did not read |
 | `calendar [--from D] [--to D]` | The calendar view: every entry dated in the range or with a post planned or made in it, each post with its own day, and the posts that went out with no entry (`unplanned`, with no `planned_local`; their `design` is null when no record joins them to one) |
 | `comments <platform> <post> [--kept]` | One post's comments, read now and kept; with `--kept`, the copy last read |

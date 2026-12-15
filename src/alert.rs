@@ -205,9 +205,13 @@ pub(crate) fn approval(cmd: &[String], key: &str, store: &Store) -> Approval {
     let Some(path) = runner::resolve(program) else {
         return Approval::NotInstalled(format!("{program} is not installed"));
     };
+    let hash = match runner::read_cdhash(&path) {
+        Ok(h) => h,
+        Err(e) => return Approval::Unreadable(e),
+    };
     match store.accepted_binary(key) {
         Err(e) => Approval::Unreadable(e.to_string()),
-        Ok(Some((c, hash))) if c == approved_as(&path, lead) && hash == runner::cdhash(&path) => {
+        Ok(Some((c, kept))) if c == approved_as(&path, lead) && kept == hash => {
             Approval::Allowed(path)
         }
         Ok(_) => Approval::NotAllowed(format!(
