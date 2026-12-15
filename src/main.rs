@@ -156,7 +156,7 @@ enum Command {
     },
     /// Lift a platform's hold so scheduled snapshots call it again.
     Release { platform: String },
-    /// Send a message through `alert_command` now, at the screen, to see it
+    /// Send a message through `alert_command` now, interactively, to see it
     /// arrive, and allow scheduled snapshots to run that exact command
     /// (this build of the program, with these arguments: its first keychain
     /// read may ask). Run it again after changing any argument.
@@ -167,7 +167,7 @@ enum Command {
     /// Each platform's followers at its latest reading, and the change over
     /// a day and over seven days, as the daily card gives them.
     Followers {
-        /// Send the card through `followers_command` now, at the screen, and
+        /// Send the card through `followers_command` now, interactively, and
         /// allow scheduled snapshots to run that exact command (this build
         /// of the program, with these arguments: its first keychain read may
         /// ask). Run it again after changing any argument.
@@ -208,7 +208,7 @@ enum Command {
 enum PlaylistsCmd {
     /// Measure each cut again with the plan tool (`flow_tool`; no sign-in),
     /// and with --live read the account's own lists, which signs in with
-    /// the Pixoo tool and may ask for the Keychain: run it at the screen.
+    /// the Pixoo tool and may ask for the Keychain: run it interactively.
     Refresh {
         /// Also read the account's own lists with the Pixoo tool (its
         /// sign-in may ask for the Keychain).
@@ -220,7 +220,7 @@ enum PlaylistsCmd {
 #[derive(Subcommand, Debug)]
 enum PeopleCmd {
     /// Read a platform's people again with its tool, whose sign-in may ask
-    /// for the Keychain: run it at the screen.
+    /// for the Keychain: run it interactively.
     Refresh {
         platform: String,
         /// Read every post's comments; a few seconds a post.
@@ -286,7 +286,7 @@ enum AgentCmd {
 #[derive(clap::Args, Debug)]
 struct SnapshotArgs {
     /// Run as the scheduled job: never call a platform held for a person,
-    /// and call a CLI build that has not run at the screen only after it
+    /// and call a CLI build that has not run interactively only after it
     /// reports (`auth key --no-dialog`) that its key reads with no dialog.
     #[arg(long)]
     scheduled: bool,
@@ -364,7 +364,7 @@ enum AffiliateCmd {
 
 #[derive(Subcommand, Debug)]
 enum WebsiteCmd {
-    /// Read the site's last 30 days now. At the screen: a new build's first
+    /// Read the site's last 30 days now. Run by hand: a new build's first
     /// read of the token may ask the keychain, once.
     Read,
 }
@@ -1202,7 +1202,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     let remedy = s
                         .remedy
                         .as_deref()
-                        .map(|r| format!(". At the screen: `{r}`"))
+                        .map(|r| format!(". Run by hand: `{r}`"))
                         .unwrap_or_default();
                     println!(
                         "{kind}: {} ({}): {}{remedy} [{told}]",

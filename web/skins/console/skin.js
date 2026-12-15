@@ -129,7 +129,7 @@ function drawNav() {
   if (held.length) {
     const ahead = nextStart(held.map((p) => p.platform));
     el.platforms.append(
-      h("li", { class: "hint" }, h("span", { class: "muted" }, `${plural(held.length, "platform")} held until a run at the screen.${ahead ? ` Posting there starts ${startLabel(ahead)}.` : ""}`)),
+      h("li", { class: "hint" }, h("span", { class: "muted" }, `${plural(held.length, "platform")} held until an interactive run.${ahead ? ` Posting there starts ${startLabel(ahead)}.` : ""}`)),
     );
   }
 }
@@ -1232,7 +1232,7 @@ function inboxView(root) {
         { class: "gate" },
         h("h2", {}, "Read the inbox?"),
         h("p", {}, "The inbox asks every platform's command-line tool for comments waiting for an answer. That takes up to a minute or so."),
-        h("p", { class: "muted" }, "A platform held for you runs now, at the screen: its sign-in may ask for your password. Nothing is sent."),
+        h("p", { class: "muted" }, "A platform held for you runs now, interactively: its sign-in may ask for your password. Nothing is sent."),
         h(
           "div",
           { class: "row" },

@@ -1341,7 +1341,7 @@ mod tests {
             1,
             "no items or status after a failed daily read"
         );
-        // The next scheduled run that day leaves it alone; one at the screen reads.
+        // The next scheduled run that day leaves it alone; one interactively reads.
         let again = read_on(&cfg, &store, true, today).unwrap();
         assert_eq!(again.state, "waiting");
         assert_eq!(runs(&dir).len(), 1);

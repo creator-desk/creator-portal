@@ -562,7 +562,7 @@ fn portal_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<
     out
 }
 
-/// A command a scheduled run calls only as allowed at the screen: after an
+/// A command a scheduled run calls only as allowed interactively: after an
 /// upgrade changes its build, scheduled runs leave it alone, and nothing
 /// else would say so. Reading it asks no keychain.
 fn approval_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Vec<Stop> {
@@ -590,7 +590,7 @@ fn approval_stops(cfg: &Config, store: &Store, problems: &mut Vec<String>) -> Ve
                 problems.push(format!("whether {setting} is allowed: {e}"));
                 continue;
             }
-            // Allowing it at the screen cannot help until it is installed.
+            // Allowing it interactively cannot help until it is installed.
             Approval::NotInstalled(why) => ("missing", why, None),
             Approval::NotAllowed(why) => ("approval", why, Some(allow_with.to_string())),
         };
@@ -829,7 +829,7 @@ pub fn incidents(h: &Health) -> BTreeMap<String, String> {
         let remedy = s
             .remedy
             .as_ref()
-            .map(|r| format!(". At the screen: `{r}`"))
+            .map(|r| format!(". Run by hand: `{r}`"))
             .unwrap_or_default();
         let verb = if s.warning { "nears a stop" } else { "stopped" };
         out.insert(
@@ -1461,7 +1461,7 @@ mod tests {
         assert_eq!(alert.remedy.as_deref(), Some("creator-portal alert"));
         assert!(alert.untold && alert.told_by.is_none());
         let why =
-            "has not run here at the screen yet; its first keychain read may ask for permission";
+            "has not run here interactively yet; its first keychain read may ask for permission";
         assert!(alert.why.ends_with(why), "{}", alert.why);
         let followers = &h.stops[1];
         assert!(!followers.untold);
@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(keys, ["approval:followers_command"]);
 
         // A program that is not installed is not a missing approval: no
-        // command at the screen clears it.
+        // command interactively clears it.
         let mut gone = Config::default();
         gone.set("followers_command", "example-not-installed-9000")
             .unwrap();

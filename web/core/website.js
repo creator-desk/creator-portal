@@ -50,7 +50,7 @@ export function drawWebsite(root, w, titles = {}) {
   root.append(head);
   if (r.state && !["ok", "waiting"].includes(r.state)) {
     const why = STATE_WORDS[r.state] || `Not read (${r.state})`;
-    const fix = r.state === "allow" || r.state === "token" ? (PHONE ? " Read it on your Mac." : " Run `creator-portal website read` at the screen.") : "";
+    const fix = r.state === "allow" || r.state === "token" ? (PHONE ? " Read it on your Mac." : " Run `creator-portal website read` interactively.") : "";
     const badge = h("span", { class: "cp-state cp-tone-serious" }, h("span", { class: "cp-state-dot", "aria-hidden": "true" }), why);
     head.append(h("p", { class: "cp-site-state" }, badge, PHONE || !r.problem ? null : ` ${r.problem}.`, fix));
   }

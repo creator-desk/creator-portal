@@ -13,7 +13,7 @@
 //! to the command that told it: another channel or tool is told afresh.
 //!
 //! The command is called like a platform's tool: a scheduled run calls it
-//! only as it last ran at the screen, binary and arguments alike
+//! only as it last ran interactively, binary and arguments alike
 //! (`creator-portal alert` sends a test and allows it), and one that timed
 //! out is not called again until it has run there once more.
 
@@ -173,9 +173,9 @@ pub fn message(hour: &str, events: &[Event]) -> String {
     text
 }
 
-/// What a person allows by running `alert` at the screen: the binary and
+/// What a person allows by running `alert` interactively: the binary and
 /// every argument, so a changed argument (another profile, which may read
-/// another keychain item) is a command not yet run at the screen.
+/// another keychain item) is a command not yet run interactively.
 fn approved_as(path: &Path, lead: &[String]) -> String {
     let all: Vec<String> = std::iter::once(path.display().to_string())
         .chain(lead.iter().cloned())
@@ -191,7 +191,7 @@ pub(crate) enum Approval {
     Allowed(PathBuf),
     /// Its program is not on the PATH.
     NotInstalled(String),
-    /// This build, with these arguments, has not run at the screen.
+    /// This build, with these arguments, has not run interactively.
     NotAllowed(String),
     /// The store could not say.
     Unreadable(String),
@@ -223,7 +223,7 @@ pub(crate) fn approval(cmd: &[String], key: &str, store: &Store) -> Approval {
 
 /// The program of `cmd`, the setting kept under `key`, that a scheduled
 /// run may call: none when it is not set, and the reason when it may not
-/// be called (`allow_with` is the command that allows it at the screen).
+/// be called (`allow_with` is the command that allows it interactively).
 pub(crate) fn allowed(
     cmd: &[String],
     key: &str,
@@ -234,11 +234,11 @@ pub(crate) fn allowed(
         Approval::NotSet => Ok(None),
         Approval::Allowed(path) => Ok(Some(path)),
         Approval::NotInstalled(why) | Approval::Unreadable(why) => Err(why),
-        Approval::NotAllowed(why) => Err(format!("{why}. Run `{allow_with}` at the screen")),
+        Approval::NotAllowed(why) => Err(format!("{why}. Run `{allow_with}` interactively")),
     }
 }
 
-/// The command that allows the alert tool at the screen.
+/// The command that allows the alert tool interactively.
 pub(crate) const ALLOW_WITH: &str = "creator-portal alert";
 
 /// The alert tool a scheduled run may call.
@@ -504,10 +504,10 @@ pub fn after_run(
                 notes.push(why);
                 if timed_out {
                     // Most likely a dialog waiting for a person: no more
-                    // unattended calls until one runs it at the screen.
+                    // unattended calls until one runs it interactively.
                     let _ = store.forget_binary(BINARY_KEY);
                     notes.push(
-                        "scheduled runs send no alert until `creator-portal alert` runs at the screen"
+                        "scheduled runs send no alert until `creator-portal alert` runs interactively"
                             .into(),
                     );
                 }
@@ -557,7 +557,7 @@ pub fn after_run(
 }
 
 /// Send `text` (and `blocks`, when the cards are on) through the alert
-/// command as a scheduled run may: only the build allowed at the screen,
+/// command as a scheduled run may: only the build allowed interactively,
 /// and after a timeout none until it runs there again. `Ok(None)` when no
 /// command is set; `Ok(Some(notes))` once it has gone.
 pub(crate) fn send_unattended(
@@ -577,7 +577,7 @@ pub(crate) fn send_unattended(
             if timed_out {
                 let _ = store.forget_binary(BINARY_KEY);
                 return Err(format!(
-                    "{why}; scheduled runs send no alert until `creator-portal alert` runs at the screen"
+                    "{why}; scheduled runs send no alert until `creator-portal alert` runs interactively"
                 ));
             }
             Err(why)
@@ -585,7 +585,7 @@ pub(crate) fn send_unattended(
     }
 }
 
-/// `creator-portal alert`, at the screen: send `text` now, and once it
+/// `creator-portal alert`, interactively: send `text` now, and once it
 /// has gone, let scheduled runs call this command. Returns the program,
 /// and a note when the card was left out.
 pub fn send_now(
@@ -597,7 +597,7 @@ pub fn send_now(
     send_and_allow(&cfg.alert_command, BINARY_KEY, store, text, card.as_ref())
 }
 
-/// At the screen: send `text` (and `blocks`) through `cmd`, the setting
+/// Interactive: send `text` (and `blocks`) through `cmd`, the setting
 /// kept under `key`, and once it has gone let scheduled runs call that
 /// exact command. Returns the program, and a note when the card was left
 /// out.

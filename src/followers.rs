@@ -3,11 +3,11 @@
 //!
 //! The first scheduled run at or after `followers_hour` (local time, 20 by
 //! default) each day sends it once through `followers_command`, the way
-//! the alerts go (`alert.rs`): only a command that has run at the screen
+//! the alerts go (`alert.rs`): only a command that has run interactively
 //! (`creator-portal followers --send`), one call per run at most, and a
 //! failure never fails the run. A failed send is tried by the next
 //! scheduled run that day. A day on which no platform's count changed over
-//! the day sends nothing. A card sent at the screen from that hour on is
+//! the day sends nothing. A card sent interactively from that hour on is
 //! the day's card.
 //!
 //! A change compares two real readings: the latest, and the newest one a
@@ -42,7 +42,7 @@ const SENT_FILE: &str = "followers-sent.json";
 const SENT_SCHEMA: &str = "creator-portal-followers-sent/v1";
 
 /// Held from reading which day was sent to marking it, so a scheduled run
-/// and a send at the screen never both send the day's card.
+/// and an interactive send never both send the day's card.
 const LOCK: &str = "followers-card";
 
 /// How long a scheduled run waits for that lock. Not zero: a child process
@@ -402,7 +402,7 @@ fn after_run_waiting(
         return None;
     }
     let day = now.date().to_string();
-    // Still taken: a send at the screen, or another run, is sending it now;
+    // Still taken: an interactive send, or another run, is sending it now;
     // if that does not mark the day, the next scheduled run tries.
     let _lock = match FileLock::acquire(&store.dir, LOCK, wait) {
         Ok(Some(l)) => l,
@@ -444,7 +444,7 @@ fn after_run_waiting(
                         if timed_out {
                             let _ = store.forget_binary(KEY);
                             notes.push(format!(
-                                "scheduled runs send no followers card until `{ALLOW_WITH}` runs at the screen"
+                                "scheduled runs send no followers card until `{ALLOW_WITH}` runs interactively"
                             ));
                         }
                         (false, false)
@@ -488,7 +488,7 @@ fn after_run_waiting(
     })
 }
 
-/// `creator-portal followers --send`, at the screen at local time `now`:
+/// `creator-portal followers --send`, interactively at local time `now`:
 /// send the card, and once it has gone let scheduled runs call this
 /// command. From `followers_hour` on, it is the day's card. Returns the
 /// program, and a note when something was left out.
@@ -666,7 +666,7 @@ mod tests {
         send_now(&a, &s, &report(&a, &s).unwrap(), &noon).unwrap();
         assert!(after_run(&a, &s, &at("2026-01-10T20:07:00Z")).unwrap().sent);
 
-        // B has not run at the screen: not sent, and tried by each run.
+        // B has not run interactively: not sent, and tried by each run.
         for hour in ["21", "22"] {
             let r = after_run(&b, &s, &at(&format!("2026-01-10T{hour}:07:00Z"))).unwrap();
             assert!(!r.sent, "{hour}");
@@ -777,7 +777,7 @@ mod tests {
                 .to_zoned(jiff::tz::TimeZone::UTC)
         };
 
-        // Not run at the screen: not called, and said so.
+        // Not run interactively: not called, and said so.
         let r = after_run(&cfg, &s, &at("2026-01-10T20:07:00Z")).unwrap();
         assert!(!r.sent);
         assert!(r.error.unwrap().contains("followers --send"));
@@ -836,7 +836,7 @@ mod tests {
         );
         assert_eq!(sent(), 6);
 
-        // Sent at the screen from its hour on: that is the day's card.
+        // Sent interactively from its hour on: that is the day's card.
         send_now(
             &other,
             &s,

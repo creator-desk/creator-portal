@@ -496,7 +496,7 @@ impl Store {
     }
 
     /// Forget the binary allowed under `platform`, so a scheduled run calls
-    /// it only after a person has run it at the screen again.
+    /// it only after a person has run it interactively again.
     pub fn forget_binary(&self, platform: &str) -> Result<(), CliError> {
         self.conn
             .execute(
@@ -874,7 +874,7 @@ mod tests {
         assert_eq!(
             s.stopped_since("youtube", "failed").unwrap().as_deref(),
             Some("2026-01-01T02:00:00Z"),
-            "a run at the screen or a busy one does not break it"
+            "an interactive run or a busy one does not break it"
         );
         assert_eq!(s.stopped_since("youtube", "blocked").unwrap(), None);
     }
