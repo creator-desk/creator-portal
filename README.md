@@ -404,8 +404,10 @@ the same.
   in `warnings`, apart from `stops`, and `ok` does not count them; the
   pill does.
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
-  start times, two `sysctl` reads for the last wake and start, and a few
-  small files. Nothing it runs can raise a dialog.
+  start times, two `sysctl` reads for the last wake and start, one
+  `codesign -dvvv` for each of `alert_command` and `followers_command`
+  that is set (5 s at most each; one that gives no answer is "could not
+  check"), and a few small files. Nothing it runs can raise a dialog.
 - **Alerts.** A scheduled snapshot and a scheduled upload each check, so
   either one notices the other stopping. Through `alert_command` they
   tell each job that turns red, and each stop no other alert tells (the

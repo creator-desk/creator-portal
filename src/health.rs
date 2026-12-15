@@ -12,7 +12,8 @@
 //! website and Amazon Associates read.
 //!
 //! Everything here is read: one `launchctl list`, one `ps`, two `sysctl`
-//! reads and a few small files. None of them can raise a dialog.
+//! reads, a `codesign -dvvv` (5 s at most) for each alert or followers
+//! command set, and a few small files. None of them can raise a dialog.
 //!
 //! A scheduled snapshot or upload tells the owner through `alert_command`
 //! when a job turns overdue or down, or a stop appears that no other alert
