@@ -132,8 +132,9 @@ this computer").
   anyone.
 - **How long.** The newest 7 copies, and 30 days in Drive's trash after.
 - **A restore** takes only a whole store of a schema this version knows, and
-  keeps this computer's own list of the builds that scheduled runs may call.
-  A backup from elsewhere cannot add one.
+  keeps this computer's own list of the builds that scheduled runs may call,
+  its holds, and every reply tried from it. A backup from elsewhere cannot
+  add a build.
 
 ## The hourly snapshot
 

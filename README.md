@@ -729,8 +729,8 @@ creator-portal publish schedule install                         # hourly, if not
 
 `--dry-run` fetches and checks a backup, says what it holds and changes
 nothing. A restore checks it first too, keeps the store as it was in
-`backups/` (the newest 5 such copies stay; a damaged store is set aside in
-the data directory), and replaces it in one step, with the portal open or
+`backups/` (`portal-before-restore-<time>.db`, there until you delete it; a
+damaged store is set aside in the data directory), and replaces it in one step, with the portal open or
 not. Which builds scheduled runs may call, which platforms are held, and
 every reply tried from this computer stay as they were here. The rest is as
 the backup has it: readings and links made after it are gone, and are in the

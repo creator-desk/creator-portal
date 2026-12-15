@@ -251,8 +251,8 @@ pub fn daily_backups(data: &Path) -> Vec<PathBuf> {
     daily
 }
 
-/// How many of each other kind of copy stay: those made by hand, and those
-/// a restore makes of what it replaces.
+/// How many copies made by hand stay, and how many daily ones that a
+/// restore put aside.
 const KEEP_OTHERS: usize = 5;
 
 /// The name a copy of `kind` made now gets; it sorts by time.

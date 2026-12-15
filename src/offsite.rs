@@ -491,9 +491,9 @@ pub fn restore(data: &Path, ready: &Ready) -> Result<Restored, CliError> {
         let aside = today.with_file_name(format!("portal-replaced-{at}.db"));
         std::fs::rename(&today, aside).map_err(|e| other(&today, e))?;
     }
-    for kind in ["before-restore", "replaced"] {
-        store::prune(data, kind);
-    }
+    // Not the `before-restore` ones: after several restores in a row, the
+    // first alone holds the newest readings.
+    store::prune(data, "replaced");
     store.daily_backup()?;
     // The folder's copies are this store's now.
     if let Some(folder) = &ready.folder {
