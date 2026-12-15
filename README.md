@@ -390,16 +390,19 @@ the same.
   the portal's own: a platform in a stopped state (an app blocked, a
   sign-in to renew), the Website read waiting on its token, an
   Amazon Associates sign-in, and an `alert_command` or
-  `followers_command` that scheduled runs leave alone because this build
-  of it has not run at the screen yet (after an upgrade, say). Each names
-  the command that clears it at the screen: `creator-portal alert` or
-  `creator-portal followers --send`.
+  `followers_command` that scheduled runs leave alone: because this build
+  of it has not had an interactive run yet (after an upgrade, say), which
+  an interactive `creator-portal alert` or `creator-portal followers --send`
+  clears, or because its program is not installed.
 - **Warnings.** A platform whose last good read gave nine tenths of
   `post_limit` posts or more: past the limit its oldest posts are no
   longer read and their counts stop. At the limit it is an open stop.
-  Both name `creator-portal config set post_limit` with twice the limit;
-  raising it makes each snapshot ask its tool for more posts, so it is
-  the owner's call.
+  Both name `creator-portal config set post_limit` with twice the limit,
+  at most 1000 (the most it may be; at 1000 they name none). Raising it
+  makes each snapshot ask its tool for more posts, so it is the owner's
+  call. `creator-portal health --json` and `/api/health` list warnings
+  in `warnings`, apart from `stops`, and `ok` does not count them; the
+  pill does.
 - **What it costs.** One `launchctl list`, one `ps` for the running jobs'
   start times, two `sysctl` reads for the last wake and start, and a few
   small files. Nothing it runs can raise a dialog.
@@ -408,9 +411,9 @@ the same.
   tell each job that turns red, and each stop no other alert tells (the
   scheduler and the watcher send their own, and the snapshot its
   platforms'): an Amazon sign-in, the scheduler's own Slack pause, a
-  followers command not yet allowed, and the post limit. An alert command
-  not yet allowed is told by nothing, since it is the alert that stopped;
-  the card shows it.
+  followers command that may not run, and the post limit (a warning once,
+  as "nears a stop"). An alert command that may not run is told by
+  nothing, since it is the alert that stopped; the card says so.
   Each incident is told once and once more when it ends, on the same
   rules as the platforms' alerts (`health-told.json`). A check that could
   not see everything (launchd did not answer, a state file did not read)

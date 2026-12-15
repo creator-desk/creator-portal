@@ -40,12 +40,10 @@ export function summary(v, now = Date.now()) {
   if (!v) return { tone: "neutral", words: "Health unknown" };
   // An old copy says nothing of now: the upload itself may have stopped.
   if (PHONE && now - Date.parse(v.checked_at) > PHONE_STALE_MS) return { tone: "neutral", words: `Health as of ${when(v.checked_at)}`, stale: true };
-  if (v.ok) return { tone: "good", words: "Jobs healthy" };
+  if (v.ok && !(v.warnings || []).length) return { tone: "good", words: "Jobs healthy" };
   const red = PHONE ? (v.jobs || []).length : (v.jobs || []).filter((j) => j.bad).length;
-  // The phone copy lists warnings apart; the API marks each stop.
-  const all = v.stops || [];
-  const stops = PHONE ? all.length : all.filter((s) => !s.warning).length;
-  const warned = PHONE ? (v.warnings || []).length : all.filter((s) => s.warning).length;
+  const stops = (v.stops || []).length;
+  const warned = (v.warnings || []).length;
   const parts = [];
   if (red) parts.push(`${red} job${red === 1 ? "" : "s"} need${red === 1 ? "s" : ""} attention`);
   if (stops) parts.push(`${stops} stop${stops === 1 ? "" : "s"}`);
@@ -76,15 +74,16 @@ export function healthCard(v) {
     h("h3", {}, "Jobs"),
     rows.length ? dataTable(["Job", "State", "Last run", "Last exit"], rows, { text: [1, 2] }) : h("p", { class: "cp-muted" }, "No launchd job to watch: install the portal's schedule, or set health_jobs."),
   );
-  const open = (v.stops || []).filter((s) => !s.warning);
-  const warned = (v.stops || []).filter((s) => s.warning);
   body.append(h("h3", {}, "Open stops"));
-  if (!open.length) body.append(h("p", { class: "cp-muted" }, "None."));
-  else body.append(stopList(open));
-  if (warned.length) body.append(h("h3", {}, "Warnings"), stopList(warned));
+  if (!v.stops?.length) body.append(h("p", { class: "cp-muted" }, "None."));
+  else body.append(stopList(v.stops));
+  if (v.warnings?.length) body.append(h("h3", {}, "Warnings"), stopList(v.warnings));
   if (v.problems?.length) body.append(h("p", { class: "cp-muted" }, `Could not check: ${v.problems.join("; ")}`));
   return body;
 }
+
+/** Who tells a stop in Slack. */
+const toldWords = (s) => (s.untold ? "Not told in Slack: the alert command is what stopped." : s.told_by ? `Told in Slack by ${s.told_by}.` : "Told in Slack by the health alert.");
 
 /** Stops (or warnings) as the API gives them, each with its remedy and who tells it. */
 function stopList(stops) {
@@ -99,7 +98,7 @@ function stopList(stops) {
         h("span", { class: "cp-muted" }, ` · ${SOURCES[s.source] || s.source}`),
         h("div", {}, s.why),
         s.remedy ? h("div", {}, "At the screen: ", h("code", {}, s.remedy)) : null,
-        h("div", { class: "cp-muted" }, s.told_by ? `Told in Slack by ${s.told_by}.` : "Told in Slack by the health alert."),
+        h("div", { class: "cp-muted" }, toldWords(s)),
       ),
     ),
   );
@@ -107,12 +106,12 @@ function stopList(stops) {
 
 /** The pill for a skin's bar: checks on creation and again when opened. */
 export function healthPill() {
-  const pill = h("button", { type: "button", class: "cp-health cp-state cp-tone-neutral", title: "Background jobs and open stops" }, h("span", { class: "cp-state-dot", "aria-hidden": "true" }), h("span", { class: "cp-health-words" }, "Checking jobs…"));
+  const pill = h("button", { type: "button", class: "cp-health cp-state cp-tone-neutral", title: "Background jobs, open stops and warnings" }, h("span", { class: "cp-state-dot", "aria-hidden": "true" }), h("span", { class: "cp-health-words" }, "Checking jobs…"));
   const show = (v) => {
     const s = summary(v);
     pill.className = `cp-health cp-state cp-tone-${s.tone}`;
     pill.lastChild.textContent = s.words;
-    pill.title = v?.line || "Background jobs and open stops";
+    pill.title = v?.line || "Background jobs, open stops and warnings";
   };
   let last = null;
   const read = () =>

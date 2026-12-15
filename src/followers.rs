@@ -33,7 +33,7 @@ use crate::store::{hour_of, Store};
 pub const DEFAULT_HOUR: u8 = 20;
 
 /// The name the allowed command is kept under, beside the platforms'.
-const KEY: &str = "followers_command";
+pub(crate) const KEY: &str = "followers_command";
 pub(crate) const ALLOW_WITH: &str = "creator-portal followers --send";
 
 /// Which day the card last went (or had nothing to say), through which
@@ -528,19 +528,11 @@ pub fn send_now(
     Ok((path, note))
 }
 
-/// The followers card's command a scheduled run may call.
-pub(crate) fn unattended(
-    cfg: &Config,
-    store: &Store,
-) -> Result<Option<std::path::PathBuf>, String> {
-    alert::allowed(&cfg.followers_command, KEY, ALLOW_WITH, store)
-}
-
 /// For `status`: the command, whether a scheduled run may call it, its
 /// hour, and the last attempt.
 pub fn status(cfg: &Config, store: &Store) -> Option<Value> {
     let program = cfg.followers_command.first()?;
-    let r = unattended(cfg, store);
+    let r = alert::allowed(&cfg.followers_command, KEY, ALLOW_WITH, store);
     let (kept, unreadable) = read_kept(&store.dir);
     Some(
         json!({"program": program, "ready": r.is_ok(), "detail": r.err(),

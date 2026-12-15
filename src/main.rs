@@ -1192,14 +1192,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     })
                     .collect();
                 output::table(&rows);
-                for s in &h.stops {
-                    let told = s
-                        .told_by
-                        .as_deref()
-                        .map_or("told by these alerts".to_string(), |t| {
-                            format!("told by {t}")
-                        });
-                    let kind = if s.warning { "warning" } else { "stop" };
+                let all = h.stops.iter().map(|s| ("stop", s));
+                for (kind, s) in all.chain(h.warnings.iter().map(|s| ("warning", s))) {
+                    let told = match (&s.told_by, s.untold) {
+                        (_, true) => "not told: the alert command is what stopped".to_string(),
+                        (Some(t), _) => format!("told by {t}"),
+                        (None, _) => "told by these alerts".to_string(),
+                    };
                     let remedy = s
                         .remedy
                         .as_deref()
