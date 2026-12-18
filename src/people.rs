@@ -927,6 +927,33 @@ fn every(c: &serde_json::Value) -> Vec<&serde_json::Value> {
     out
 }
 
+/// Both pages show the same fields and positional comment ids.
+fn shown_threads(k: &Kept) -> serde_json::Map<String, serde_json::Value> {
+    k.threads
+        .iter()
+        .map(|(post, t)| {
+            let comments: Vec<_> = t
+                .comments
+                .iter()
+                .enumerate()
+                .map(|(i, c)| phone_comment(c, &format!("c{}", i + 1)))
+                .collect();
+            let thread =
+                serde_json::json!({"read_at": t.read_at, "more": t.more, "comments": comments});
+            (post.clone(), thread)
+        })
+        .collect()
+}
+
+/// Read the local Divoom copy once, independent of the number of posts.
+pub fn conversations(posts: &[PostRow], data: &Path) -> serde_json::Value {
+    let Ok(mut k) = load(data, "divoom") else {
+        return serde_json::Value::Null;
+    };
+    k.drop_gone(&on_platform(posts, "divoom"));
+    serde_json::Value::Object(shown_threads(&k))
+}
+
 /// A platform's people and threads for the phone copy, from what is kept:
 /// each person by name with whether they follow and are followed and their
 /// comments; each post's thread; and the comments still waiting for an
@@ -961,16 +988,15 @@ pub fn phone(posts: &[PostRow], data: &Path, platform: &str) -> serde_json::Valu
         .iter()
         .map(|p| (p.id.as_str(), p.title.as_ref()))
         .collect();
-    let mut threads = serde_json::Map::new();
+    let threads = shown_threads(&k);
     let mut waiting = Vec::new();
-    for (post, t) in &k.threads {
-        let shown: Vec<_> = t
-            .comments
-            .iter()
-            .enumerate()
-            .map(|(i, c)| phone_comment(c, &format!("c{}", i + 1)))
-            .collect();
-        for c in shown.iter().flat_map(every) {
+    for (post, thread) in &threads {
+        for c in thread["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(every)
+        {
             if c["yours"] == false && c["answered"] == false {
                 waiting.push(serde_json::json!({
                     "post_id": post,
@@ -979,14 +1005,10 @@ pub fn phone(posts: &[PostRow], data: &Path, platform: &str) -> serde_json::Valu
                     "author": c["author"],
                     "text": c["text"],
                     "created_at": c["created_at"],
-                    "read_at": t.read_at,
+                    "read_at": thread["read_at"],
                 }));
             }
         }
-        threads.insert(
-            post.clone(),
-            serde_json::json!({"read_at": t.read_at, "more": t.more, "comments": shown}),
-        );
     }
     waiting.sort_by(|a, b| b["created_at"].as_str().cmp(&a["created_at"].as_str()));
     serde_json::json!({
@@ -1254,7 +1276,10 @@ mod tests {
             as_of: None,
             last_seen: "2026-12-10T12:00:00Z".into(),
         };
-        let v = phone(&[post], d.path(), "divoom");
+        let posts = [post];
+        let v = phone(&posts, d.path(), "divoom");
+        assert_eq!(conversations(&posts, d.path()), v["threads"]);
+        assert_eq!(conversations(&[], d.path()), serde_json::json!({}));
         let said = v.to_string();
         assert!(said.contains("Commenter A") && said.contains("Lovely colours"));
         for id in [

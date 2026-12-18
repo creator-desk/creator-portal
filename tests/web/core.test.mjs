@@ -110,6 +110,7 @@ test("every address parses back to itself, and nonsense lands on Content", () =>
     { view: "playlists" },
     { view: "people" },
     { view: "divoom" },
+    { view: "divoom", conversations: true },
     { view: "inbox" },
   ]) {
     assert.deepEqual(r.parse(r.href(route)), route);
@@ -355,4 +356,46 @@ test("the Health card says when the last good copy off the Mac was made, or that
   const b = { last_ok: "2001-01-01T00:12:00Z", file: "portal-2001-01-01.db.gz", bytes: 2048 };
   assert.match(backupWords(b), /^Last good copy on your Drive: .*\(portal-2001-01-01\.db\.gz, 2 KB\)\.$/);
   assert.match(backupWords({ ...b, problem: "no network" }), /The newest upload failed/);
+});
+
+test("conversations use dated replies at any depth, never a post or read time", async () => {
+  const { pieces } = await core("conversations.js");
+  const posts = ["900001", "900002", "900003"].map((id) => ({ platform: "divoom", id, counts: { comments: 3 } }));
+  const early = { created_at: "2026-12-01T11:00:00Z" };
+  const late = { created_at: "2026-12-01T08:00:00-05:00", yours: true, replies_cut: true };
+  const root = { replies: [{ replies: [late] }] };
+  const threads = {
+    900001: { read_at: "2026-12-10T12:00:00Z", comments: [{ created_at: "unknown" }] },
+    900002: { comments: [early] },
+    900003: { comments: [early, root] },
+  };
+  const rows = pieces(posts, threads);
+  assert.deepEqual(rows.map((r) => r.post.id), ["900003", "900002", "900001"]);
+  assert.deepEqual(rows[0].comments, [root, early]);
+  assert.deepEqual(threads[900003].comments, [early, root], "keep the copy's order intact");
+  assert.equal(rows[0].latest, late);
+  assert.equal(rows[0].size, 4);
+  assert.equal(rows[0].partial, true);
+  assert.equal(rows[0].mismatch, true);
+  assert.equal(rows[2].latest, null);
+});
+
+test("flat comments stay separate and saved and reported counts stay independent", async () => {
+  const { pieces } = await core("conversations.js");
+  const post = (id, comments) => ({ platform: "divoom", id, counts: { comments } });
+  const posts = [post("900001", null), post("900002", 0), post("900003", 4), post("900004", 0),
+    post("900005", null), post("900006", 3), { ...post("900001", 5), platform: "youtube" }];
+  const comments = [{ author: "Commenter A" }, { yours: true, text: "Thank you!" }];
+  const rows = pieces(posts, {
+    900001: { comments }, 900002: { comments: [comments[0]] }, 900006: { comments: [], more: true },
+    900009: { comments },
+  });
+  assert.deepEqual(rows.map((r) => r.post.id), ["900001", "900002", "900003", "900006"]);
+  assert.deepEqual(rows[0].comments, comments);
+  assert.equal(rows[0].reported, null);
+  assert.equal(rows[0].mismatch, false);
+  assert.equal(rows[1].mismatch, true);
+  assert.equal(rows[2].saved, false);
+  assert.equal(rows[3].partial, true);
+  assert.deepEqual(pieces(posts, null).map((r) => r.post.id), ["900003", "900006"]);
 });

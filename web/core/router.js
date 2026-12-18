@@ -8,7 +8,7 @@
 //   #/reception[/<days>]         how the work was received, over 7, 30 or 90 days
 //   #/playlists                  each playlist and custom page, played as the panel plays it
 //   #/people                     who comments and who follows
-//   #/divoom                     your Divoom level, missions and the running contest
+//   #/divoom[/conversations]     account overview or saved comments by artwork
 //   #/inbox                      unanswered comments (reads every platform)
 //
 // The phone's copy has no playlists: that address opens Content there. Its
@@ -51,7 +51,7 @@ export function parse(hash = location.hash) {
     case "people":
       return { view: "people" };
     case "divoom":
-      return { view: "divoom" };
+      return a === "conversations" ? { view, conversations: true } : { view };
     case "inbox":
       return { view: "inbox" };
     default:
@@ -75,7 +75,7 @@ export function href(r) {
     case "people":
       return "#/people";
     case "divoom":
-      return "#/divoom";
+      return r.conversations ? "#/divoom/conversations" : "#/divoom";
     case "inbox":
       return "#/inbox";
     default:

@@ -115,6 +115,7 @@ test("the copy answers as the portal would, and what it lacks is said", async ()
   phone.use({ account: { divoom: { rewards: { level: 4 } } } });
   assert.equal((await phone.api.account()).platforms.divoom.rewards.level, 4);
   assert.equal(phone.hasPeople(), false);
+  assert.equal(await phone.api.conversations(), null);
   await assert.rejects(phone.api.people(), /on your Mac/, "no people unless the copy carries them");
 
   const c1 = { comment_id: "c1", author: "Commenter A", text: "Lovely", yours: false, answered: false, replies: [] };
@@ -123,6 +124,7 @@ test("the copy answers as the portal would, and what it lacks is said", async ()
     people: { divoom: { followers: { read_at: "2026-12-10T12:00:00Z", count: 1 }, comments: { posts: 1 }, people: [{ name: "Commenter A", follows_you: true }], threads: { 900001: { read_at: "2026-12-10T12:00:00Z", comments: [c1] } }, unanswered: [{ post_id: "900001", comment_id: "c1", author: "Commenter A", text: "Lovely" }] } },
   });
   assert.equal(phone.hasPeople(), true);
+  assert.deepEqual((await phone.api.conversations())["900001"].comments, [c1]);
   const people = await phone.api.people();
   assert.deepEqual(people.platforms.map((p) => [p.platform, p.people.length]), [["divoom", 1]]);
   assert.equal((await phone.api.thread("divoom", "900001")).thread.comments[0].author, "Commenter A");

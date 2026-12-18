@@ -1030,11 +1030,11 @@ function viewPlaylists(main) {
   return playlistsView(body, M);
 }
 
-function viewDivoom(main) {
-  add(main, viewHead("Divoom", "Comments waiting for your answer and your messages when this copy carries them, your level, points and today's missions, and the gallery's running contest, as the hourly snapshot last read them.", []));
+function viewDivoom(main, route) {
+  add(main, viewHead("Divoom", route.conversations ? null : "Account activity and saved conversations from your gallery.", []));
   const body = h("div", { class: "pn-dv" });
   add(main, body);
-  return divoomView(body);
+  return divoomView(body, M, route);
 }
 
 function viewPeople(main) {

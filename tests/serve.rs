@@ -306,6 +306,8 @@ fn a_thread_is_read_only_when_posted_for_and_then_kept() {
             .lines()
             .count()
     };
+    assert_eq!(s.get("/api/conversations", &[]).status, 403);
+    assert_eq!(s.api("/api/conversations").json(), serde_json::json!({}));
     let path = "/api/thread?platform=youtube&post=dummyVid001";
     assert_eq!(s.get(path, &[]).status, 403, "needs the secret");
     assert!(s.api(path).json()["thread"].is_null());
