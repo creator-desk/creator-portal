@@ -297,6 +297,20 @@ fn linking_suggestions_needs_writes_and_skips_what_no_longer_stands() {
 }
 
 #[test]
+fn conversations_report_an_unusable_local_copy() {
+    let p = Portal::new();
+    let people = p.root.join("data/people");
+    std::fs::create_dir_all(&people).unwrap();
+    std::fs::write(people.join("divoom.json"), "{}").unwrap();
+    let reply = p.serve(false).api("/api/conversations");
+    assert_eq!(reply.status, 500);
+    assert!(reply.json()["error"]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("people refresh"));
+}
+
+#[test]
 fn a_thread_is_read_only_when_posted_for_and_then_kept() {
     let p = Portal::new();
     let s = p.serve(false);

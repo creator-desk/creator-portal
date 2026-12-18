@@ -494,7 +494,7 @@ fn get_api(state: &State, path: &str, q: &HashMap<String, String>) -> Result<Val
         }
         "/api/conversations" => {
             let posts = views::posts(&store, &views::records(&cfg, &store)?)?;
-            crate::people::conversations(&posts, &state.data)
+            crate::people::conversations(&posts, &state.data).map_err(CliError::Other)?
         }
         "/api/account" => {
             let names: Vec<String> = cfg.platforms().into_iter().map(|p| p.name).collect();

@@ -376,6 +376,8 @@
 .cp-piece-preview > bdi:first-child { font-weight: 600; color: var(--text); }
 .cp-piece[open] .cp-piece-preview { display: none; }
 .cp-piece-times { margin-top: 10px; gap: 2px 18px; }
+.cp-piece-times .cp-read:not(.cp-stale) { color: var(--text-2); }
+.cp-conversations [role="status"] { overflow-wrap: anywhere; }
 .cp-piece-times .cp-read, .cp-piece .cp-tag, .cp-piece .cp-comment-when { white-space: normal; }
 .cp-piece > .cp-comments { padding: 0 14px 14px; }
 .cp-piece .cp-comment { overflow-wrap: anywhere; background: var(--surface-2); border: 0; }

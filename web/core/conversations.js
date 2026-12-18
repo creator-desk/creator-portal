@@ -82,22 +82,32 @@ function piece(model, row, first) {
 export function conversations(root, model) {
   let gone = false;
   root.className = "cp-conversations";
-  root.textContent = "Reading saved conversations…";
-  api.conversations().catch(() => null).then((threads) => {
+  const status = h("div", { role: "status" });
+  root.replaceChildren(status);
+  status.textContent = "Reading saved conversations…";
+
+  async function load() {
+    let threads, problem;
+    try {
+      threads = await api.conversations();
+    } catch (e) {
+      problem = e.message;
+    }
     if (gone) return;
     const rows = pieces(model.posts, threads);
-    root.replaceChildren(
+    status.replaceChildren(
       h("div", { class: "cp-piece-intro" },
         h("strong", {}, plural(rows.length, "piece")),
         h("span", { class: "cp-muted" }, "Newest dated activity first · Only known replies are indented"),
       ),
     );
-    if (!threads) root.append(h("p", { class: "cp-warn" }, PHONE
+    if (!threads) status.append(h("p", { class: "cp-warn" }, PHONE
       ? "This phone copy has no Divoom threads. Only counts are available."
-      : "Saved threads could not be read. Only counts are available."));
-    if (!rows.length) root.append(h("p", { class: "cp-muted" }, "No artwork with saved comments or a positive comment count in this copy."));
+      : "Saved threads could not be read. Only counts are available. " + (problem || "")));
+    if (!rows.length) status.append(h("p", { class: "cp-muted" }, "No artwork with saved comments or a positive comment count in this copy."));
     const first = rows.find((row) => row.size);
     for (const row of rows) root.append(piece(model, row, row === first));
-  });
+  }
+  load();
   return () => { gone = true; };
 }

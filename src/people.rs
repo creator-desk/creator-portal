@@ -946,12 +946,10 @@ fn shown_threads(k: &Kept) -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// Read the local Divoom copy once, independent of the number of posts.
-pub fn conversations(posts: &[PostRow], data: &Path) -> serde_json::Value {
-    let Ok(mut k) = load(data, "divoom") else {
-        return serde_json::Value::Null;
-    };
+pub fn conversations(posts: &[PostRow], data: &Path) -> Result<serde_json::Value, String> {
+    let mut k = load(data, "divoom")?;
     k.drop_gone(&on_platform(posts, "divoom"));
-    serde_json::Value::Object(shown_threads(&k))
+    Ok(serde_json::Value::Object(shown_threads(&k)))
 }
 
 /// A platform's people and threads for the phone copy, from what is kept:
@@ -1278,8 +1276,8 @@ mod tests {
         };
         let posts = [post];
         let v = phone(&posts, d.path(), "divoom");
-        assert_eq!(conversations(&posts, d.path()), v["threads"]);
-        assert_eq!(conversations(&[], d.path()), serde_json::json!({}));
+        assert_eq!(conversations(&posts, d.path()).unwrap(), v["threads"]);
+        assert_eq!(conversations(&[], d.path()).unwrap(), serde_json::json!({}));
         let said = v.to_string();
         assert!(said.contains("Commenter A") && said.contains("Lovely colours"));
         for id in [
