@@ -1,7 +1,7 @@
 // The Divoom view's body, the same in every skin (each wraps it in its own
-// frame and styles the cp-dv-* classes): the comments waiting for an answer
-// and the message threads when the phone's copy carries them, the account's
-// level, points and today's missions, and the gallery's running contest with
+// frame and styles the cp-dv-* classes): the account's level, points and
+// today's missions, the comments waiting for an answer and the message
+// threads when the phone's copy carries them, and the running contest with
 // Divoom's announcements, as the hourly snapshot last read them. Names and
 // messages are other people's words: text only. Reads
 // the account or saved conversations (on the phone, the copy) without running a tool.
@@ -173,7 +173,15 @@ export function divoomView(container, model, route) {
     .then((doc) => {
       if (gone) return;
       const a = doc?.platforms?.[PLATFORM] || {};
-      root.replaceChildren(h("div", { class: "cp-dv" }, unanswered(a.unanswered), messages(a.messages), level(a.rewards), missions(a.rewards), contest(a.contest)));
+      root.replaceChildren(
+        h("div", { class: "cp-dv" },
+          level(a.rewards),
+          missions(a.rewards),
+          unanswered(a.unanswered),
+          messages(a.messages),
+          contest(a.contest),
+        ),
+      );
     })
     .catch((e) => {
       if (!gone) root.replaceChildren(h("p", { class: "cp-warn" }, String(e.message || e)));
