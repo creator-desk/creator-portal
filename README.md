@@ -38,7 +38,7 @@ workspace of sortable tables, sparklines and a command palette (⌘K); and
 **Panel**, each design in a device bezel with its numbers as read-outs.
 Every view has an address (`#/content`, `#/design/<slug>`,
 `#/post/<platform>/<id>`, `#/post/<platform>/<id>/<comment>`,
-`#/calendar/<date>`, `#/reception/<days>`, `#/divoom`, `#/playlists`,
+`#/calendar/<date>`, `#/reception/<days>`, `#/divoom`, `#/divoom/conversations`, `#/playlists`,
 `#/people`, `#/inbox`), so a link from one look opens in another. The Inbox reads every
 platform only when you open it and say so.
 
@@ -542,6 +542,17 @@ playlist's soundtrack: `pixoo tune render` makes a WAV the first time one
 is asked for (offline, no sign-in) and keeps it in the data directory.
 
 ## Comments and people
+
+**Divoom → Conversations** lists artwork with saved comments or a positive
+comment count. The newest dated comment or reply puts its artwork first.
+Expand a piece to read the saved discussion. Only replies grouped by the
+source are indented. A comment you wrote is marked **You** even when its
+parent is unknown. Divoom’s count and the number saved (including replies)
+can differ. Each has its own reading time.
+
+This view never calls a platform tool. On the phone, the words and names
+appear only when the copy includes Divoom threads (`phone_people`).
+Otherwise the list uses the artwork and counts alone.
 
 Opening a post shows the copy of its comments last read, with that time,
 and reads them again with the platform's tool. A platform whose last

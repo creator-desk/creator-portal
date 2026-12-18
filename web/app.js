@@ -28,7 +28,10 @@ async function load() {
 function render() {
   if (!skin || !m) return;
   hideTip();
+  // Each skin replaces the Divoom navigation when its address changes.
+  const inTabs = document.activeElement?.closest(".cp-dv-tabs");
   skin.render(parse(), m);
+  if (inTabs) root.querySelector('.cp-dv-tabs [aria-current="page"]')?.focus({ preventScroll: true });
 }
 
 /** Swap the skin's stylesheet, waiting for the new one so nothing flashes unstyled. */

@@ -57,6 +57,7 @@ export const api = {
     given("This post's history", doc.history?.[`${platform}:${post}`]).then((h) => ({ platform, post, days: doc.history_days, ...h })),
   /** How many comments waited on each platform when the Mac last read them; null when it never has. */
   waiting: () => doc.inbox || null,
+  conversations: () => Promise.resolve(doc.people?.divoom?.threads ?? null),
   account: () =>
     given(
       "The account",

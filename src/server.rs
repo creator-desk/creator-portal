@@ -48,6 +48,7 @@ const ASSETS: &[(&str, &str)] = assets![
     "/core/api.js",
     "/core/art.js",
     "/core/charts.js",
+    "/core/conversations.js",
     "/core/core.css",
     "/core/divoom.js",
     "/core/dom.js",
@@ -490,6 +491,10 @@ fn get_api(state: &State, path: &str, q: &HashMap<String, String>) -> Result<Val
         "/api/sparks" => {
             let days = q.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);
             serde_json::to_value(views::sparks(&store, days)?).unwrap()
+        }
+        "/api/conversations" => {
+            let posts = views::posts(&store, &views::records(&cfg, &store)?)?;
+            crate::people::conversations(&posts, &state.data).map_err(CliError::Other)?
         }
         "/api/account" => {
             let names: Vec<String> = cfg.platforms().into_iter().map(|p| p.name).collect();

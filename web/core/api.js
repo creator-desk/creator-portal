@@ -80,6 +80,8 @@ export const api = {
   reception: (days = 30) => once(`reception:${days}`, () => call(`/api/reception?${q({ days })}`)),
   calendar: (from, to) => once(`calendar:${from}:${to}`, () => call(`/api/calendar?${q({ from, to })}`)),
   history: (platform, post) => once(`history:${platform}:${post}`, () => call(`/api/history?${q({ platform, post })}`)),
+  /** Saved Divoom threads, read once per visit without running a platform tool. */
+  conversations: () => call("/api/conversations"),
   /** The account's level and the running contest, as the snapshot last read them; runs no tool. */
   account: () => once("account", () => call("/api/account")),
   playlists: () => once("playlists", () => call("/api/playlists")),

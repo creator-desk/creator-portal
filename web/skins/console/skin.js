@@ -140,7 +140,7 @@ const TITLES = {
   reception: () => ["Reception", "How posts are received over time"],
   playlists: () => ["Playlists", "What the panel plays, and how each list is received"],
   people: () => ["People", "Who comments and who follows, as last read"],
-  divoom: () => ["Divoom", "Your level, missions and the running contest"],
+  divoom: () => ["Divoom", "Account and conversations"],
   inbox: () => ["Inbox", "Comments waiting for an answer"],
 };
 
@@ -1587,7 +1587,7 @@ function playlistsPage(root) {
 function divoomPage(root) {
   const box = h("div", { class: "pl-wrap" });
   root.append(box);
-  return divoomView(box);
+  return divoomView(box, M, under(R));
 }
 
 function peoplePage(root) {
@@ -1693,7 +1693,7 @@ export function mount(root, ctx) {
       }
       const back = under(route);
       const base = back.view;
-      const key = base === "reception" ? `reception:${back.days}` : base === "calendar" ? `calendar:${back.date || ""}` : base;
+      const key = back.conversations ? "divoom:conversations" : base === "reception" ? `reception:${back.days}` : base === "calendar" ? `calendar:${back.date || ""}` : base;
       drawNav();
       drawTop();
       if (changed || key !== shownKey) {

@@ -352,3 +352,47 @@
 .cp-aff-notices { margin: 0; padding: 10px 14px 10px 30px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--cp-radius); font-size: .9em; display: grid; gap: 4px; }
 .cp-aff-runs summary { cursor: pointer; color: var(--text-2); font-size: .88em; }
 .cp-aff-runs .cp-data { margin-top: 8px; }
+
+/* Divoom overview and saved conversations */
+.cp-dv-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.cp-dv-tabs a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-2); font-weight: 600; text-decoration: none; border-bottom: 3px solid transparent; }
+.cp-dv-tabs a[aria-current], .cp-dv-tabs a:hover { color: var(--text); border-color: var(--accent); }
+.cp-conversations { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; container-type: inline-size; max-width: 1120px; }
+.cp-piece-intro, .cp-piece-times, .cp-piece-title, .cp-piece-count { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.cp-piece-intro { font-size: .9em; margin-bottom: 4px; }
+.cp-piece { border-radius: var(--cp-radius); border: 1px solid var(--line); background: var(--surface); }
+.cp-piece > summary, .cp-piece > div { display: block; padding: 16px; border-radius: inherit; }
+.cp-piece summary { cursor: pointer; list-style: none; }
+.cp-piece summary::-webkit-details-marker { display: none; }
+.cp-piece summary:hover { background: var(--surface-2); }
+.cp-piece-head { display: grid; grid-template-columns: clamp(64px, 18vw, 92px) minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.cp-piece[open] .cp-piece-head > svg { transform: rotate(90deg); }
+.cp-piece .cp-art { border-radius: 8px; width: 100%; }
+.cp-piece-info { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.cp-piece-title { font-weight: 650; font-size: 1.12em; }
+.cp-piece-activity { font-size: .9em; color: var(--text-2); }
+.cp-piece-count { font-size: .9em; font-variant-numeric: tabular-nums; gap: 6px; }
+.cp-piece-preview { margin-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.cp-piece-preview > bdi:first-child { font-weight: 600; color: var(--text); }
+.cp-piece[open] .cp-piece-preview { display: none; }
+.cp-piece-times { margin-top: 10px; gap: 2px 18px; }
+.cp-piece-times .cp-read:not(.cp-stale) { color: var(--text-2); }
+.cp-conversations [role="status"] { overflow-wrap: anywhere; }
+.cp-piece-times .cp-read, .cp-piece .cp-tag, .cp-piece .cp-comment-when { white-space: normal; }
+.cp-piece > .cp-comments { padding: 0 14px 14px; }
+.cp-piece .cp-comment { overflow-wrap: anywhere; background: var(--surface-2); border: 0; }
+.cp-piece .cp-replies { border-color: var(--axis); padding-left: 10px; }
+.cp-piece .cp-replies .cp-comment { padding: 6px 0; }
+.cp-piece .cp-comment.cp-yours { border-left: 3px solid var(--accent); padding-left: 10px; }
+.cp-piece .cp-tag { background: var(--surface); }
+.cp-piece .cp-latest { color: var(--good-text); font-weight: 600; }
+@container (min-width: 680px) {
+  .cp-piece > summary, .cp-piece > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; align-items: center; }
+  .cp-piece-times { grid-column: 2; grid-row: 1; display: grid; gap: 6px; margin: 0; }
+  .cp-piece-preview { grid-column: 1 / -1; margin-left: 106px; }
+}
+@media (max-width: 520px) {
+  .cp-piece > summary, .cp-piece > div { padding: 12px; }
+  .cp-piece-head { gap: 10px; }
+  .cp-piece > .cp-comments { padding: 0 8px 8px; }
+}

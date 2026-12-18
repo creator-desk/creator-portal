@@ -14,7 +14,7 @@ const RECENT_MS = 60e3;
 const lastRead = new Map();
 
 /** Every comment in a list of threads, replies included. */
-export const flat = (comments) => comments.flatMap((c) => [c, ...(c.replies || [])]);
+export const flat = (comments) => comments.flatMap((c) => [c, ...flat(c.replies || [])]);
 
 /** Whether opening a post may run its platform's tool without being asked. */
 export function readsByItself(state, post, comment) {
@@ -26,16 +26,22 @@ function likes(c) {
   return h("span", { class: "cp-comment-likes", title: isNum(c.likes) ? undefined : "Not reported by this platform" }, icon(ICONS.heart, { size: 13 }), num(c.likes), h("span", { class: "cp-sr" }, " likes"));
 }
 
-function commentItem(p, c, focus) {
+export function commentList(p, comments, options = {}) {
+  return h("ol", { class: "cp-comments" }, comments.map((c) => commentItem(p, c, options)));
+}
+
+function commentItem(p, c, options) {
+  const { focus, saved, latest } = options;
   const tags = [
     c.yours ? h("span", { class: "cp-tag cp-tag-you" }, "You") : null,
     c.held_for_review ? h("span", { class: "cp-tag" }, "Held for your review") : null,
     c.we_liked ? h("span", { class: "cp-tag" }, "You liked it") : null,
-    !c.yours && c.answered === false ? h("span", { class: "cp-tag cp-tag-wait" }, "Waiting for your answer") : null,
+    latest === c ? h("span", { class: "cp-tag cp-latest" }, "Latest") : null,
+    !saved && !c.yours && c.answered === false ? h("span", { class: "cp-tag cp-tag-wait" }, "Waiting for your answer") : null,
   ];
   const li = h(
     "li",
-    { class: ["cp-comment", c.yours ? "cp-yours" : "", c.comment_id === focus ? "cp-focus" : ""] },
+    { class: ["cp-comment", c.yours ? "cp-yours" : "", focus && c.comment_id === focus ? "cp-focus" : ""] },
     h(
       "div",
       { class: "cp-comment-head" },
@@ -44,9 +50,9 @@ function commentItem(p, c, focus) {
       c.created_at ? h("time", { class: "cp-comment-when", datetime: c.created_at, title: ago(c.created_at) }, when(c.created_at)) : h("span", { class: "cp-comment-when" }, "no time given"),
       likes(c),
     ),
-    h("p", { class: "cp-comment-text", dir: "auto" }, c.text),
+    h("p", { class: "cp-comment-text", dir: "auto" }, c.text ?? "Comment text unavailable"),
   );
-  if (WRITES && !c.yours && c.answered === false) {
+  if (!saved && WRITES && !c.yours && c.answered === false) {
     const slot = h("div", { class: "cp-comment-reply" });
     const open = h("button", { type: "button", class: "cp-link-btn" }, "Reply");
     open.addEventListener("click", () => {
@@ -56,7 +62,7 @@ function commentItem(p, c, focus) {
     slot.append(open);
     li.append(slot);
   }
-  if (c.replies?.length) li.append(h("ol", { class: "cp-comments cp-replies" }, c.replies.map((r) => commentItem(p, r, focus))));
+  if (c.replies?.length) li.append(h("ol", { class: "cp-comments cp-replies" }, c.replies.map((r) => commentItem(p, r, options))));
   if (c.replies_cut) li.append(h("p", { class: "cp-warn cp-small" }, `${pname(p.platform)} counts more replies than it sent.`));
   return li;
 }
@@ -86,7 +92,7 @@ export function threadSection(m, p, { comment = null } = {}) {
     }
     const all = flat(t.comments);
     said.replaceChildren(`${plural(all.length, "comment")}, `, readAt(t.read_at, { ages: false }));
-    if (t.comments.length) body.append(h("ol", { class: "cp-comments" }, t.comments.map((c) => commentItem(p, c, comment))));
+    if (t.comments.length) body.append(commentList(p, t.comments, { focus: comment }));
     else body.append(h("p", { class: "cp-muted" }, "No comments on this post when it was read."));
     const counted = p.counts?.comments;
     if (t.more) body.append(h("p", { class: "cp-warn cp-small" }, `${pname(p.platform)} has more comments on this post than its tool read.`));

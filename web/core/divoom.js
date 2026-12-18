@@ -4,12 +4,13 @@
 // level, points and today's missions, and the gallery's running contest with
 // Divoom's announcements, as the hourly snapshot last read them. Names and
 // messages are other people's words: text only. Reads
-// /api/account (on the phone, the copy), which runs no tool.
+// the account or saved conversations (on the phone, the copy) without running a tool.
 
 import { h } from "./dom.js";
 import { api } from "./api.js";
 import { num, readAt } from "./ui.js";
 import { day, isNum, when, ago, plural } from "./format.js";
+import { conversations } from "./conversations.js";
 import { href } from "./router.js";
 
 const PLATFORM = "divoom";
@@ -152,8 +153,19 @@ function messages(m) {
 // Divoom dates an announcement by its day; read at noon local time, so a
 // time zone west of UTC does not show the day before.
 
-/** Fill `root` with the view; returns what to call when it goes away. */
-export function divoomView(root) {
+/** Fill `container` with the view; returns what to call when it goes away. */
+export function divoomView(container, model, route) {
+  const tab = (label, active) => h("a", {
+    href: href({ view: PLATFORM, conversations: active }),
+    "aria-current": active === !!route.conversations ? "page" : null,
+  }, label);
+  const root = h("div");
+  container.replaceChildren(
+    h("nav", { class: "cp-dv-tabs", "aria-label": "Divoom" }, tab("Overview", false), tab("Conversations", true)),
+    root,
+  );
+  if (route.conversations) return conversations(root, model);
+
   let gone = false;
   root.replaceChildren(h("p", { class: "cp-muted" }, "Reading…"));
   api
